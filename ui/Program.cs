@@ -26,6 +26,8 @@ builder.Services.AddAuthorization();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddSingleton<UiSettings>();
 builder.Services.AddSingleton<GatewayService>();
+builder.Services.AddSingleton<AccessLogService>();
+builder.Services.AddSingleton<EnvFileService>();
 
 var app = builder.Build();
 

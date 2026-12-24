@@ -1,0 +1,188 @@
+@page "/settings"
+@attribute [Authorize]
+@inject EnvFileService EnvFile
+
+<h1>Настройки</h1>
+<p class="muted">Редактирование файла <code>.env</code>. Изменения сохраняются на диск; чтобы они применились к контейнерам, пересоздайте их.</p>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_success ? "ok" : "error")">@_message</div>
+}
+
+<div class="card settings">
+    <h2>Шлюз</h2>
+    <div class="form-grid">
+        <label>BIND_IP <input @bind="_bindIp" /></label>
+        <label>ACME_EMAIL <input @bind="_acmeEmail" /></label>
+        <label>SITE_HOST <input @bind="_siteHost" /></label>
+        <label>APP_HOST <input @bind="_appHost" /></label>
+        <label>HUB_HOST <input @bind="_hubHost" /></label>
+        <label>REDIRECT_HOST <input @bind="_redirectHost" /></label>
+        <label>API_UPSTREAM <input @bind="_apiUpstream" /></label>
+        <label>FRONTEND_UPSTREAM <input @bind="_frontendUpstream" /></label>
+        <label>HUB_UPSTREAM <input @bind="_hubUpstream" /></label>
+        <label>HUB_ASK_URL <input @bind="_hubAskUrl" /></label>
+        <label>EDGE_NETWORK <input @bind="_edgeNetwork" /></label>
+    </div>
+
+    <h2>Веб-интерфейс</h2>
+    <div class="form-grid">
+        <label>UI_BIND_IP <input @bind="_uiBindIp" /></label>
+        <label>UI_PORT <input @bind="_uiPort" /></label>
+        <label>UI_USERNAME <input @bind="_uiUsername" /></label>
+        <label>UI_PASSWORD (новый) <input type="password" @bind="_uiPassword" placeholder="оставить пустым — не менять" /></label>
+    </div>
+
+    <div class="actions">
+        <button class="primary" @onclick="SaveAsync" disabled="@_busy">@(_busy ? "Сохранение…" : "Сохранить .env")</button>
+        <button @onclick="ReloadAsync" disabled="@_busy">Сбросить изменения</button>
+    </div>
+
+    <p class="muted">
+        Применить изменения:
+        <code>docker compose --env-file .env --profile ui up -d --wait gateway ui</code>
+        (или <code>./start.ps1 -Ui</code> / <code>./start.sh --ui</code>).
+    </p>
+</div>
+
+@code {
+    private bool _busy = true;
+    private bool _success;
+    private string _message = "";
+
+    private string _bindIp = "";
+    private string _acmeEmail = "";
+    private string _siteHost = "";
+    private string _appHost = "";
+    private string _hubHost = "";
+    private string _redirectHost = "";
+    private string _apiUpstream = "";
+    private string _frontendUpstream = "";
+    private string _hubUpstream = "";
+    private string _hubAskUrl = "";
+    private string _edgeNetwork = "";
+    private string _uiBindIp = "";
+    private string _uiPort = "";
+    private string _uiUsername = "";
+    private string _uiPassword = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _busy = true;
+        _message = "";
+        try
+        {
+            var env = await EnvFile.ReadAsync();
+            _bindIp = env.GetValueOrDefault("BIND_IP", "");
+            _acmeEmail = env.GetValueOrDefault("ACME_EMAIL", "");
+            _siteHost = env.GetValueOrDefault("SITE_HOST", "");
+            _appHost = env.GetValueOrDefault("APP_HOST", "");
+            _hubHost = env.GetValueOrDefault("HUB_HOST", "");
+            _redirectHost = env.GetValueOrDefault("REDIRECT_HOST", "");
+            _apiUpstream = env.GetValueOrDefault("API_UPSTREAM", "");
+            _frontendUpstream = env.GetValueOrDefault("FRONTEND_UPSTREAM", "");
+            _hubUpstream = env.GetValueOrDefault("HUB_UPSTREAM", "");
+            _hubAskUrl = env.GetValueOrDefault("HUB_ASK_URL", "");
+            _edgeNetwork = env.GetValueOrDefault("EDGE_NETWORK", "");
+            _uiBindIp = env.GetValueOrDefault("UI_BIND_IP", "");
+            _uiPort = env.GetValueOrDefault("UI_PORT", "");
+            _uiUsername = env.GetValueOrDefault("UI_USERNAME", "admin");
+            _uiPassword = "";
+        }
+        catch (Exception ex)
+        {
+            _success = false;
+            _message = "Не удалось прочитать .env: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _message = "";
+        var error = Validate();
+        if (error is not null)
+        {
+            _success = false;
+            _message = error;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var updates = new Dictionary<string, string>
+            {
+                ["BIND_IP"] = _bindIp.Trim(),
+                ["ACME_EMAIL"] = _acmeEmail.Trim(),
+                ["SITE_HOST"] = _siteHost.Trim(),
+                ["APP_HOST"] = _appHost.Trim(),
+                ["HUB_HOST"] = _hubHost.Trim(),
+                ["REDIRECT_HOST"] = _redirectHost.Trim(),
+                ["API_UPSTREAM"] = _apiUpstream.Trim(),
+                ["FRONTEND_UPSTREAM"] = _frontendUpstream.Trim(),
+                ["HUB_UPSTREAM"] = _hubUpstream.Trim(),
+                ["HUB_ASK_URL"] = _hubAskUrl.Trim(),
+                ["EDGE_NETWORK"] = _edgeNetwork.Trim(),
+                ["UI_BIND_IP"] = _uiBindIp.Trim(),
+                ["UI_PORT"] = _uiPort.Trim(),
+                ["UI_USERNAME"] = _uiUsername.Trim(),
+            };
+            if (!string.IsNullOrEmpty(_uiPassword))
+            {
+                updates["UI_PASSWORD"] = _uiPassword;
+            }
+            await EnvFile.WriteUpdatesAsync(updates);
+            _uiPassword = "";
+            _success = true;
+            _message = "Файл .env сохранён. Пересоздайте контейнеры, чтобы применить изменения.";
+        }
+        catch (Exception ex)
+        {
+            _success = false;
+            _message = "Не удалось сохранить .env: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string? Validate()
+    {
+        string[] required =
+        [
+            _bindIp, _acmeEmail, _siteHost, _appHost, _hubHost, _redirectHost,
+            _apiUpstream, _frontendUpstream, _hubUpstream, _hubAskUrl, _edgeNetwork, _uiBindIp, _uiPort, _uiUsername
+        ];
+        if (required.Any(string.IsNullOrWhiteSpace))
+        {
+            return "Заполните все обязательные поля.";
+        }
+        if (!int.TryParse(_uiPort.Trim(), out var port) || port is < 1 or > 65535)
+        {
+            return "UI_PORT должен быть числом 1..65535.";
+        }
+        if (!_acmeEmail.Contains('@'))
+        {
+            return "ACME_EMAIL должен быть e-mail адресом.";
+        }
+        foreach (var value in required.Append(_uiPassword))
+        {
+            if (value.Contains('\n') || value.Contains('\r'))
+            {
+                return "Значения не должны содержать переводы строк.";
+            }
+        }
+        return null;
+    }
+}

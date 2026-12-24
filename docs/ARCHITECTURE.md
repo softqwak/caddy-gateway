@@ -30,9 +30,11 @@
 | Внутренняя сеть | `caddy-gateway-admin` | шлюз ↔ UI (admin API и проверка TLS) |
 | Том | `caddy-gateway-data` | ACME-аккаунт и сертификаты (`/data`) |
 | Том | `caddy-gateway-config` | конфигурация Caddy (`/config`) |
+| Том | `caddy-gateway-logs` | JSON access-логи Caddy (`/var/log/caddy/access.log`) |
 
-`Caddyfile` монтируется в `gateway` только для чтения, а в `ui` — для чтения и
-записи (`/config/Caddyfile`), чтобы панель могла сохранять изменения.
+`Caddyfile` и `.env` монтируются в `ui` для чтения и записи (`/config/Caddyfile`,
+`/config/.env`), чтобы панель могла сохранять изменения. Том с access-логами
+монтируется в `ui` только для чтения (`/logs`).
 
 ## Переменные окружения
 
@@ -54,6 +56,8 @@
 | `UI_IMAGE` | образ UI |
 | `GATEWAY_ADMIN_URL` | адрес admin API для UI (по умолчанию `http://gateway:2019`) |
 | `GATEWAY_TLS_HOST`, `GATEWAY_TLS_PORT` | адрес шлюза для проверки сертификатов из UI |
+| `CADDYFILE_PATH`, `ENV_FILE_PATH` | пути к `Caddyfile` и `.env` внутри UI |
+| `ACCESS_LOG_PATH` | путь к JSON access-логу внутри UI |
 
 `compose.yaml` передаёт переменные в контейнеры и требует основные из них при
 запуске (`${VAR:?...}`). В `Caddyfile` они подставляются как `{$VAR}`.
@@ -68,15 +72,34 @@
 - `www.<HUB_HOST>` и `www.<REDIRECT_HOST>` редиректят на `<HUB_HOST>`.
 - Запросы к `REDIRECT_HOST` и его поддоменам редиректятся на `HUB_HOST`.
 
+## Наблюдаемость
+
+- В глобальном блоке `Caddyfile` включён `metrics`: Prometheus-метрики доступны
+  на admin API по `GET /metrics` (запросы admin API, статус последнего reload,
+  здоровье upstream, память и горутины Go).
+- Каждый сайт пишет JSON access-лог в `/var/log/caddy/access.log` (том
+  `caddy-gateway-logs`) с ротацией `roll_size 10mb`, `roll_keep 5`,
+  `roll_keep_for 72h`.
+- UI читает последние ~2 МБ access-лога и считает статистику: количество
+  запросов, коды ответов, среднюю длительность, объём, топ доменов/путей,
+  распределение по минутам.
+- UI запрашивает `GET /reverse_proxy/upstreams` для состояния upstream и
+  `GET /metrics` для метрик Caddy.
+
 ## Admin API и веб-интерфейс
 
 - В `Caddyfile` admin API слушает `0.0.0.0:2019` внутри контейнера. Порт не
   публикуется на хост; доступ к нему есть только у контейнеров в сетях
   `EDGE_NETWORK` и `caddy-gateway-admin`.
-- UI использует admin API для получения JSON-конфигурации (`GET /config/`) и
-  применения `Caddyfile` (`POST /load` с `Content-Type: text/caddyfile`).
+- UI использует admin API для получения JSON-конфигурации (`GET /config/`),
+  применения `Caddyfile` (`POST /load` с `Content-Type: text/caddyfile`),
+  состояния upstream (`GET /reverse_proxy/upstreams`) и метрик (`GET /metrics`).
 - UI проверяет сертификаты, подключаясь к `GATEWAY_TLS_HOST:GATEWAY_TLS_PORT`
   с SNI проверяемого домена.
+- Страницы UI: **Обзор**, **Статистика**, **Upstreams**, **Сертификаты**,
+  **Caddyfile**, **Настройки**, **Конфигурация**.
+- Страница **Настройки** читает и обновляет `.env`, сохраняя комментарии и
+  порядок строк; значения применяются после пересоздания контейнеров.
 - Аутентификация UI — cookie-сессия после формы входа; логин и пароль берутся из
   `UI_USERNAME`/`UI_PASSWORD`. Если `UI_PASSWORD` пуст, вход невозможен.
 - UI собран как Blazor Web App с интерактивным режимом Server (`net10.0`),
@@ -96,12 +119,19 @@ services:
   ui:
     profiles: ["ui"]
     container_name: caddy-gateway-ui
-    image: ${UI_IMAGE:-ghcr.io/softqwak/caddy-gateway-ui:0.1.0}
+    image: ${UI_IMAGE:-ghcr.io/softqwak/caddy-gateway-ui:0.2.0}
     build: { context: ./ui }
     ports:
       - "${UI_BIND_IP:-127.0.0.1}:${UI_PORT:-8088}:8080"
+    volumes:
+      - ./Caddyfile:/config/Caddyfile:rw
+      - ./.env:/config/.env:rw
+      - edge-logs:/logs:ro
     networks: [admin]
 ```
+
+Том `edge-logs` (`caddy-gateway-logs`) подключён к `gateway` в `/var/log/caddy`
+для записи и к `ui` в `/logs` только для чтения.
 
 - Логи Docker: `json-file`, ротация `10m × 3`; Caddy пишет в `stderr` на уровне
   `ERROR`.

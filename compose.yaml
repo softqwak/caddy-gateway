@@ -31,6 +31,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - edge-data:/data
       - edge-config:/config
+      - edge-logs:/var/log/caddy
     networks: [edge, admin]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/apps/http/servers/"]
@@ -43,7 +44,7 @@ services:
     container_name: caddy-gateway-ui
     logging: *logs
     restart: unless-stopped
-    image: ${UI_IMAGE:-ghcr.io/softqwak/caddy-gateway-ui:0.1.0}
+    image: ${UI_IMAGE:-ghcr.io/softqwak/caddy-gateway-ui:0.2.0}
     build:
       context: ./ui
     environment:
@@ -61,10 +62,14 @@ services:
       HUB_UPSTREAM: ${HUB_UPSTREAM:-}
       HUB_ASK_URL: ${HUB_ASK_URL:-}
       CADDYFILE_PATH: /config/Caddyfile
+      ENV_FILE_PATH: /config/.env
+      ACCESS_LOG_PATH: /logs/access.log
     ports:
       - "${UI_BIND_IP:-127.0.0.1}:${UI_PORT:-8088}:8080"
     volumes:
       - ./Caddyfile:/config/Caddyfile:rw
+      - ./.env:/config/.env:rw
+      - edge-logs:/logs:ro
     networks: [admin]
     depends_on:
       gateway:
@@ -77,6 +82,8 @@ volumes:
     name: caddy-gateway-data
   edge-config:
     name: caddy-gateway-config
+  edge-logs:
+    name: caddy-gateway-logs
 networks:
   edge:
     external: true

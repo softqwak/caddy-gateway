@@ -1,0 +1,121 @@
+@page "/upstreams"
+@attribute [Authorize]
+@inject GatewayService Gateway
+
+<h1>Upstreams</h1>
+<p class="muted">Состояние upstream-серверов по данным admin API Caddy (<code>/reverse_proxy/upstreams</code> и <code>/metrics</code>).</p>
+
+<div class="actions">
+    <button @onclick="LoadAsync" disabled="@_busy">@(_busy ? "Загрузка…" : "Обновить")</button>
+</div>
+
+@if (_loading)
+{
+    <p class="muted">Загрузка…</p>
+}
+else if (!_ok)
+{
+    <div class="alert error">@_error</div>
+}
+else
+{
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-value">@_upstreams.Count</div>
+            <div class="stat-label">Upstream-серверов</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">@_upstreams.Sum(x => x.Fails)</div>
+            <div class="stat-label">Ошибок (fails)</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">@(_metrics.ConfigReloadSuccessful is true ? "OK" : _metrics.ConfigReloadSuccessful is false ? "Ошибка" : "—")</div>
+            <div class="stat-label">Последний reload конфигурации</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">@(_metrics.GoMemAllocBytes is { } bytes ? $"{bytes / (1024.0 * 1024):0.0} МБ" : "—")</div>
+            <div class="stat-label">Память Go (alloc)</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">@(_metrics.GoGoroutines?.ToString("0") ?? "—")</div>
+            <div class="stat-label">Горутин</div>
+        </div>
+    </div>
+
+    <table class="card">
+        <thead>
+            <tr>
+                <th>Адрес</th>
+                <th>Здоровье</th>
+                <th>Запросов (активных)</th>
+                <th>Ошибок (fails)</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_upstreams.Count == 0)
+            {
+                <tr><td colspan="4" class="muted">Caddy не вернул ни одного upstream.</td></tr>
+            }
+            @foreach (var up in _upstreams)
+            {
+                var state = _metrics.UpstreamHealthy.TryGetValue(up.Address, out var healthy)
+                    ? (healthy ? "healthy" : "unhealthy")
+                    : "нет данных";
+                <tr>
+                    <td><code>@up.Address</code></td>
+                    <td>
+                        <span class="badge @(state == "healthy" ? "ok" : state == "unhealthy" ? "error" : "info")">@state</span>
+                    </td>
+                    <td>@up.NumRequests</td>
+                    <td>@up.Fails</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @if (_metrics.ConfigReloadTimeUtc is { } reloadTime)
+    {
+        <p class="muted">Последний успешный reload: @reloadTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss").</p>
+    }
+}
+
+@code {
+    private bool _loading = true;
+    private bool _busy;
+    private bool _ok;
+    private string _error = "";
+    private List<UpstreamStatus> _upstreams = [];
+    private PrometheusMetrics _metrics = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _busy = true;
+        try
+        {
+            var (upOk, upstreams, upError) = await Gateway.GetUpstreamsAsync();
+            var (metricOk, metrics, metricError) = await Gateway.GetMetricsAsync();
+            _ok = upOk;
+            _error = upOk ? "" : upError;
+            _upstreams = upstreams;
+            if (metricOk)
+            {
+                _metrics = metrics;
+            }
+            else if (upOk)
+            {
+                _error = metricError;
+            }
+        }
+        finally
+        {
+            _loading = false;
+            _busy = false;
+        }
+    }
+}

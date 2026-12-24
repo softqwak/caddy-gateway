@@ -8,6 +8,8 @@ public sealed class UiSettings
     public string TlsHost => Get("GATEWAY_TLS_HOST", "gateway");
     public int TlsPort => int.TryParse(Get("GATEWAY_TLS_PORT", "443"), out var p) ? p : 443;
     public string CaddyfilePath => Get("CADDYFILE_PATH", "/config/Caddyfile");
+    public string EnvFilePath => Get("ENV_FILE_PATH", "/config/.env");
+    public string AccessLogPath => Get("ACCESS_LOG_PATH", "/logs/access.log");
 
     public string SiteHost => Get("SITE_HOST", "");
     public string AppHost => Get("APP_HOST", "");

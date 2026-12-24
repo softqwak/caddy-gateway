@@ -35,11 +35,15 @@ docker compose --env-file .env --profile ui up -d --wait --wait-timeout 180 gate
   (`UI_BIND_IP`/`UI_PORT`). Для доступа с другого компьютера в LAN можно указать
   `UI_BIND_IP` адрес хоста, но не публикуйте UI в интернет напрямую.
 - Изменения `Caddyfile` через UI сразу применяются в Caddy и сохраняются на диск.
-- Изменения `.env` применяются пересозданием контейнеров:
+- Страница **Настройки** редактирует `.env`; изменения сохраняются на диск и
+  применяются пересозданием контейнеров:
 
   ```sh
   docker compose --env-file .env --profile ui up -d --wait gateway ui
   ```
+
+- **Статистика** читает JSON access-лог и обновляется автоматически каждые 5 с.
+- **Upstreams** показывает состояние upstream и метрики admin API Caddy.
 
 ## Обновление конфигурации
 
@@ -108,6 +112,20 @@ curl -I https://REDIRECT_HOST/
 - Страница **Сертификаты** в UI показывает издателя, срок и оставшиеся дни по
   каждому домену.
 
+## Access-логи и статистика
+
+- JSON access-логи пишутся в том `caddy-gateway-logs` (`/var/log/caddy/access.log`)
+  с ротацией 10 МБ × 5 и хранением 72 часа.
+- Посмотреть лог:
+
+  ```sh
+  docker run --rm -v caddy-gateway-logs:/logs caddy:2.10-alpine tail -n 50 /logs/access.log
+  ```
+
+- Статистика в UI строится по последним ~2 МБ access-лога (последние запросы,
+  коды ответов, задержки, топ доменов и путей).
+- Метрики Prometheus: `docker exec caddy-gateway wget -qO- http://127.0.0.1:2019/metrics`.
+
 Диагностика:
 
 ```sh
@@ -128,6 +146,8 @@ docker exec caddy-gateway wget -qO- "<HUB_ASK_URL>?domain=<имя>"
 docker run --rm -v caddy-gateway-data:/data -v caddy-gateway-config:/config \
   -v "$PWD:/backup" alpine tar czf /backup/caddy-gateway-backup.tgz -C / data config
 ```
+
+Том `caddy-gateway-logs` содержит access-логи и не обязателен для восстановления.
 
 ## Типовые задачи
 
@@ -158,7 +178,8 @@ docker compose --profile ui down              # удалить контейне�
 ```
 
 **Не используйте `docker compose down -v`** — это удалит тома
-`caddy-gateway-data` и `caddy-gateway-config` с сертификатами и ACME-аккаунтом.
+`caddy-gateway-data`, `caddy-gateway-config` и `caddy-gateway-logs` с
+сертификатами, ACME-аккаунтом и access-логами.
 
 ## Диагностика проблем
 
@@ -167,6 +188,8 @@ docker compose --profile ui down              # удалить контейне�
 | Контейнер не стартует | `docker logs caddy-gateway`; ошибки обязательных переменных в `.env`; `caddy validate` |
 | UI не стартует или не пускает | задан ли `UI_PASSWORD`; логи `caddy-gateway-ui`; адрес `UI_BIND_IP:UI_PORT` |
 | UI пишет, что admin API недоступен | оба контейнера должны быть в сети `caddy-gateway-admin`; healthcheck шлюза |
+| Статистика пустая | были ли запросы после запуска; есть ли файл в томе `caddy-gateway-logs`; смонтирован ли `/logs` в UI |
+| Настройки не сохраняются | смонтирован ли `./.env` в `/config/.env`; права на файл; логи UI |
 | `502 Bad Gateway` | запущены ли upstream-сервисы и подключены ли они к `EDGE_NETWORK` |
 | Сертификат не выпускается | доступен ли порт 443 снаружи (TLS-ALPN-01), логи Caddy; для поддоменов — ответ `HUB_ASK_URL` |
 | Ошибка сертификата на поддомене | имя не подтверждено хабом (ответ проверки ≠ `200`) |

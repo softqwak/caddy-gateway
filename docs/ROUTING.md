@@ -29,6 +29,8 @@
 - Поддомен для редиректа берётся из `{http.request.host.labels.2}`:
   `<sub>.<REDIRECT_HOST>` → `https://<sub>.<HUB_HOST>{uri}`.
 - На неизвестный `Host` с валидным SNI отвечает финальный блок `:443 { respond 404 }`.
+- Все основные сайты пишут JSON access-лог в `/var/log/caddy/access.log`
+  (сниппет `access_log`); запросы к неизвестному `Host` в лог не пишутся.
 - Пути `/api/documents`, `/api/v1/materials`, `/api/rag/*`, `/api/*`, `/health`,
   `/auth/start` — пресет для приложения; при необходимости измените его в
   `Caddyfile` под свой сервис.

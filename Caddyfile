@@ -2,6 +2,8 @@
     # Admin API доступен только из внутренних сетей Docker (наружу не публикуется).
     # Используется healthcheck'ом и UI-контейнером (профиль ui).
     admin 0.0.0.0:2019
+    # Prometheus-метрики на admin API: GET http://127.0.0.1:2019/metrics
+    metrics
     log {
         output stderr
         level ERROR
@@ -21,6 +23,18 @@
 }
 
 # ---------- общие сниппеты ----------
+
+# JSON access-лог в общий том; читается веб-интерфейсом.
+(access_log) {
+    log {
+        output file /var/log/caddy/access.log {
+            roll_size 10mb
+            roll_keep 5
+            roll_keep_for 72h
+        }
+        format json
+    }
+}
 
 (public) {
     @allowed {
@@ -174,6 +188,7 @@ https://{$SITE_HOST} {
         }
     }
     import public
+    import access_log
 }
 
 https://{$APP_HOST} {
@@ -185,6 +200,7 @@ https://{$APP_HOST} {
     }
     import edge
     import cabinet
+    import access_log
 }
 
 # ---------- хаб и его поддомены ----------
@@ -199,6 +215,7 @@ https://{$APP_HOST} {
     reverse_proxy {$HUB_UPSTREAM} {
         header_up X-Forwarded-Proto https
     }
+    import access_log
 }
 
 # Поддомены: хаб сам маршрутизирует по Host.
@@ -221,6 +238,7 @@ https://{$APP_HOST} {
             header_up X-Forwarded-Proto https
         }
     }
+    import access_log
 }
 
 # ---------- домен-редирект -> HUB_HOST ----------
@@ -233,6 +251,7 @@ https://{$APP_HOST} {
         }
     }
     redir https://{$HUB_HOST}{uri} permanent
+    import access_log
 }
 
 *.{$REDIRECT_HOST} {
@@ -250,6 +269,7 @@ https://{$APP_HOST} {
     handle {
         redir https://{http.request.host.labels.2}.{$HUB_HOST}{uri} permanent
     }
+    import access_log
 }
 
 # Отклоняем запросы с неизвестным Host, даже если TLS-соединение пришло с известным SNI.
