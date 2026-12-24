@@ -1,0 +1,85 @@
+# Публичный HTTPS-шлюз на Caddy и опциональный веб-интерфейс (Blazor Server).
+# Все адреса, домены, e-mail и upstream-сервисы задаются через .env (не в Git).
+# Шлюз подключается к внешней сети EDGE_NETWORK, где должны быть доступны
+# upstream-сервисы. UI поднимается профилем ui и слушает только UI_BIND_IP.
+name: caddy-gateway
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  gateway:
+    container_name: caddy-gateway
+    logging: *logs
+    restart: unless-stopped
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in .env}
+      APP_HOST: ${APP_HOST:?set APP_HOST in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      HUB_HOST: ${HUB_HOST:?set HUB_HOST in .env}
+      REDIRECT_HOST: ${REDIRECT_HOST:?set REDIRECT_HOST in .env}
+      API_UPSTREAM: ${API_UPSTREAM:?set API_UPSTREAM in .env}
+      FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:?set FRONTEND_UPSTREAM in .env}
+      HUB_UPSTREAM: ${HUB_UPSTREAM:?set HUB_UPSTREAM in .env}
+      HUB_ASK_URL: ${HUB_ASK_URL:?set HUB_ASK_URL in .env}
+    ports:
+      - "${BIND_IP:?set BIND_IP in .env}:80:80"
+      - "${BIND_IP:?set BIND_IP in .env}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-data:/data
+      - edge-config:/config
+    networks: [edge, admin]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/apps/http/servers/"]
+      interval: 10s
+      timeout: 4s
+      start_period: 10s
+
+  ui:
+    profiles: ["ui"]
+    container_name: caddy-gateway-ui
+    logging: *logs
+    restart: unless-stopped
+    image: ${UI_IMAGE:-ghcr.io/softqwak/caddy-gateway-ui:0.1.0}
+    build:
+      context: ./ui
+    environment:
+      UI_USERNAME: ${UI_USERNAME:-admin}
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      GATEWAY_ADMIN_URL: ${GATEWAY_ADMIN_URL:-http://gateway:2019}
+      GATEWAY_TLS_HOST: ${GATEWAY_TLS_HOST:-gateway}
+      GATEWAY_TLS_PORT: ${GATEWAY_TLS_PORT:-443}
+      SITE_HOST: ${SITE_HOST:-}
+      APP_HOST: ${APP_HOST:-}
+      HUB_HOST: ${HUB_HOST:-}
+      REDIRECT_HOST: ${REDIRECT_HOST:-}
+      API_UPSTREAM: ${API_UPSTREAM:-}
+      FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:-}
+      HUB_UPSTREAM: ${HUB_UPSTREAM:-}
+      HUB_ASK_URL: ${HUB_ASK_URL:-}
+      CADDYFILE_PATH: /config/Caddyfile
+    ports:
+      - "${UI_BIND_IP:-127.0.0.1}:${UI_PORT:-8088}:8080"
+    volumes:
+      - ./Caddyfile:/config/Caddyfile:rw
+    networks: [admin]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  edge-data:
+    name: caddy-gateway-data
+  edge-config:
+    name: caddy-gateway-config
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:-gateway-edge-net}
+  admin:
+    name: caddy-gateway-admin

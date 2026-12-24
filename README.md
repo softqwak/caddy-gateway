@@ -1,0 +1,164 @@
+# caddy-gateway
+
+Переиспользуемый публичный HTTPS-шлюз на базе [Caddy](https://caddyserver.com/)
+с опциональным веб-интерфейсом на Blazor Server. Принимает запросы на портах
+80/443, автоматически выпускает и продлевает сертификаты Let's Encrypt и
+проксирует трафик к внутренним сервисам Docker по именам контейнеров.
+
+Вся конфигурация окружения (адреса, домены, e-mail, upstream-сервисы, пароль UI)
+задаётся через `.env`, который **не хранится в Git**. В репозитории лежит только
+шаблон `.env.example` и обобщённая документация.
+
+## Возможности
+
+- несколько виртуальных хостов с маршрутизацией по `Host`/SNI;
+- ACME `TLS-ALPN-01` для основных доменов и on-demand TLS для поддоменов с
+  проверкой имени через HTTP-хук;
+- редиректы с домена-алиаса на основной домен;
+- защитные заголовки, лимиты размера тела запроса и таймауты для приложения;
+- очистка входящих `Forwarded`/`X-Forwarded-*` перед upstream;
+- опциональный веб-интерфейс: статус admin API, домены и upstream, проверка
+  сертификатов, просмотр JSON-конфигурации, редактирование `Caddyfile` с
+  валидацией и применением;
+- запуск через Docker Compose, готовые образы UI в GHCR и релизы GitHub.
+
+## Маршруты
+
+| Адрес | Назначение |
+|---|---|
+| `https://SITE_HOST/` | основной сайт: только `GET`/`HEAD` на `/` → `API_UPSTREAM` |
+| `https://APP_HOST/` | приложение: API-пути → `API_UPSTREAM`, остальное → `FRONTEND_UPSTREAM` |
+| `https://HUB_HOST/` | хаб |
+| `https://<sub>.HUB_HOST/` | поддомены хаба (маршрутизация по `Host` внутри хаба) |
+| `https://REDIRECT_HOST/` | редирект на `HUB_HOST` |
+| `https://<sub>.REDIRECT_HOST/` | редирект на `https://<sub>.HUB_HOST/` |
+
+TLS — ACME `TLS-ALPN-01` на порту 443 (HTTP-01 отключён). Для поддоменов
+используется on-demand выпуск с проверкой через `HUB_ASK_URL`.
+
+## Архитектура
+
+```mermaid
+flowchart LR
+    user([Клиент]) -->|HTTPS 80/443| gw[caddy-gateway<br/>Caddy 2.10]
+    gw -->|SITE_HOST, APP_HOST /api/*| api[API_UPSTREAM]
+    gw -->|APP_HOST /*| front[FRONTEND_UPSTREAM]
+    gw -->|HUB_HOST, *.HUB_HOST| hub[HUB_UPSTREAM]
+    gw -.->|проверка домена| hub
+    ui[caddy-gateway-ui<br/>Blazor Server] -->|admin API :2019| gw
+```
+
+- Шлюз подключён к внешней сети `EDGE_NETWORK` (с upstream-сервисами) и к
+  внутренней сети `caddy-gateway-admin`.
+- UI подключён только к `caddy-gateway-admin`, по умолчанию слушает
+  `127.0.0.1:8088` и требует логин/пароль.
+- Неизвестный `Host` на `:443` получает `404`.
+- Сертификаты и ACME-аккаунт хранятся в томах `caddy-gateway-data` и
+  `caddy-gateway-config`.
+
+Подробнее: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Структура репозитория
+
+```text
+caddy-gateway/
+├── Caddyfile              # маршрутизация, TLS, заголовки, лимиты
+├── compose.yaml           # gateway + опциональный ui (профиль ui)
+├── start.ps1 / start.sh   # создают сеть и поднимают шлюз
+├── .env.example           # шаблон настроек
+├── ui/                    # Blazor Server UI (net10.0) + Dockerfile
+├── docs/                  # архитектура, маршруты, эксплуатация, безопасность
+├── .github/workflows/     # CI/релиз: GHCR-образ UI и GitHub Release
+├── CHANGELOG.md
+└── LICENSE
+```
+
+## Быстрый старт
+
+Требования: Docker (Compose v2), DNS-записи доменов на сервер и проброшенный
+порт 443.
+
+```sh
+cp .env.example .env    # заполнить BIND_IP, ACME_EMAIL, домены и upstream
+./start.sh              # Windows: ./start.ps1
+```
+
+Скрипт создаёт внешнюю сеть `EDGE_NETWORK`, если её нет, и запускает контейнер
+`caddy-gateway` с ожиданием healthcheck. Вручную:
+
+```sh
+docker network create gateway-edge-net
+docker compose --env-file .env up -d --wait gateway
+```
+
+## Веб-интерфейс (опционально)
+
+UI написан на Blazor Server (.NET 10), работает в отдельном контейнере
+`caddy-gateway-ui` и включается профилем `ui`.
+
+1. Задайте в `.env` надёжный пароль:
+   ```env
+   UI_USERNAME=admin
+   UI_PASSWORD=длинный-случайный-пароль
+   UI_BIND_IP=127.0.0.1
+   UI_PORT=8088
+   ```
+2. Соберите/запустите UI (или используйте готовый образ из GHCR):
+   ```sh
+   docker compose --env-file .env --profile ui up -d --build gateway ui
+   # Windows: ./start.ps1 -Ui
+   ```
+3. Откройте `http://127.0.0.1:8088` и войдите под `UI_USERNAME`/`UI_PASSWORD`.
+
+Что умеет UI:
+
+- **Обзор** — доступность admin API Caddy, настроенные домены и upstream.
+- **Сертификаты** — проверка TLS-сертификатов по каждому домену (издатель,
+  срок действия, дней осталось).
+- **Caddyfile** — редактирование, валидация и применение через admin API Caddy
+  (при успехе файл сохраняется на диск).
+- **Конфигурация** — JSON-конфигурация, загруженная в Caddy.
+
+> UI не публикуйте в интернет без дополнительной защиты. По умолчанию он слушает
+> только loopback и требует пароль из `.env`. Изменения `.env` применяются
+> пересозданием контейнера, а не через UI.
+
+## Настройки (`.env`, не в Git)
+
+| Переменная | Назначение |
+|---|---|
+| `BIND_IP` | адрес хоста, на котором шлюз слушает порты 80/443 |
+| `ACME_EMAIL` | контактный e-mail для Let's Encrypt |
+| `SITE_HOST` | домен основного сайта |
+| `APP_HOST` | домен приложения |
+| `HUB_HOST` | домен хаба и его поддоменов |
+| `REDIRECT_HOST` | домен-редирект на `HUB_HOST` |
+| `API_UPSTREAM` | адрес API-upstream (например, `api:8080`) |
+| `FRONTEND_UPSTREAM` | адрес frontend-upstream (например, `frontend:8080`) |
+| `HUB_UPSTREAM` | адрес хаба (например, `hub:8086`) |
+| `HUB_ASK_URL` | URL проверки домена для on-demand TLS |
+| `EDGE_NETWORK` | имя внешней Docker-сети с upstream-сервисами |
+| `UI_BIND_IP`, `UI_PORT` | адрес и порт публикации UI (по умолчанию `127.0.0.1:8088`) |
+| `UI_USERNAME`, `UI_PASSWORD` | логин и пароль UI |
+| `UI_IMAGE` | образ UI (по умолчанию версия из GHCR) |
+
+Основные переменные обязательны — `compose.yaml` проверяет их наличие при
+запуске. `.env` и `.local/` исключены из Git.
+
+## Релизы и образы
+
+- GitHub Releases: исходники конфигурации и changelog по тегам `vX.Y.Z`.
+- Образ UI: `ghcr.io/softqwak/caddy-gateway-ui:<version>` (linux/amd64).
+- Шлюз использует официальный образ `caddy:2.10-alpine`.
+
+## Документация
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — компоненты, сети, тома, TLS, UI.
+- [docs/ROUTING.md](docs/ROUTING.md) — маршруты, заголовки, лимиты и таймауты.
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — запуск, обновление, диагностика.
+- [docs/SECURITY.md](docs/SECURITY.md) — заголовки, лимиты, границы доверия, UI.
+- [CHANGELOG.md](CHANGELOG.md) — история изменений.
+
+## Лицензия
+
+[MIT](LICENSE)

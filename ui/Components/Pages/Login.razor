@@ -1,0 +1,29 @@
+@page "/signin"
+@attribute [AllowAnonymous]
+
+@if (Error == "config")
+{
+    <div class="alert error">UI_PASSWORD не задан. Укажите пароль в <code>.env</code> и перезапустите UI.</div>
+}
+else if (!string.IsNullOrEmpty(Error))
+{
+    <div class="alert error">Неверный логин или пароль.</div>
+}
+
+<form method="post" action="/login" class="card login-card">
+    <h1>Вход в панель шлюза</h1>
+    <label>
+        Логин
+        <input name="username" autocomplete="username" required autofocus />
+    </label>
+    <label>
+        Пароль
+        <input name="password" type="password" autocomplete="current-password" required />
+    </label>
+    <button type="submit" class="primary">Войти</button>
+</form>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+}

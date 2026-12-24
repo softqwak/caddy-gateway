@@ -1,0 +1,79 @@
+@page "/certificates"
+@attribute [Authorize]
+@inject GatewayService Gateway
+@inject UiSettings Settings
+
+<h1>Сертификаты</h1>
+<p class="muted">Проверка сертификатов по TLS-соединению с шлюзом (<code>@Settings.TlsHost:@Settings.TlsPort</code>).</p>
+
+<div class="actions">
+    <button @onclick="CheckAsync" disabled="@_busy">@(_busy ? "Проверка…" : "Проверить снова")</button>
+</div>
+
+@if (_items is null)
+{
+    <p class="muted">Проверка…</p>
+}
+else if (_items.Count == 0)
+{
+    <p class="muted">Нет доменов для проверки.</p>
+}
+else
+{
+    <table class="card">
+        <thead>
+            <tr>
+                <th>Домен</th>
+                <th>Статус</th>
+                <th>Действует до (UTC)</th>
+                <th>Осталось дней</th>
+                <th>Издатель</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in _items)
+            {
+                <tr>
+                    <td>@item.Host</td>
+                    <td>
+                        @if (item.Ok)
+                        {
+                            <span class="badge @(item.DaysLeft < 14 ? "warn" : "ok")">OK</span>
+                        }
+                        else
+                        {
+                            <span class="badge error">Ошибка</span>
+                            <div class="muted small">@item.Error</div>
+                        }
+                    </td>
+                    <td>@(item.NotAfter?.ToString("yyyy-MM-dd HH:mm") ?? "—")</td>
+                    <td>@(item.DaysLeft?.ToString() ?? "—")</td>
+                    <td class="small">@item.Issuer</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private bool _busy;
+    private List<CertificateInfo>? _items;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckAsync();
+    }
+
+    private async Task CheckAsync()
+    {
+        _busy = true;
+        try
+        {
+            _items = await Gateway.CheckCertificatesAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

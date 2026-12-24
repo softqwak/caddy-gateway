@@ -1,0 +1,84 @@
+@page "/caddyfile"
+@attribute [Authorize]
+@inject GatewayService Gateway
+
+<h1>Caddyfile</h1>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_success ? "ok" : "error")">@_message</div>
+}
+
+<textarea class="editor" @bind="_content" @bind:event="oninput" spellcheck="false"></textarea>
+
+<div class="actions">
+    <button @onclick="ReloadAsync" disabled="@_busy">Обновить с диска</button>
+    <button class="primary" @onclick="ApplyAsync" disabled="@_busy">Проверить и применить</button>
+</div>
+
+<p class="muted">
+    «Проверить и применить» отправляет Caddyfile в admin API Caddy: адаптация, валидация и загрузка.
+    Если конфигурация невалидна, рабочая конфигурация не меняется. При успехе файл сохраняется на диск.
+    Изменения <code>.env</code> применяются пересозданием контейнера (<code>docker compose --env-file .env up -d gateway</code>).
+</p>
+
+@code {
+    private string _content = "";
+    private string _message = "";
+    private bool _success;
+    private bool _busy = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _busy = true;
+        _message = "";
+        try
+        {
+            _content = await Gateway.ReadCaddyfileAsync();
+        }
+        catch (Exception ex)
+        {
+            _success = false;
+            _message = "Не удалось прочитать Caddyfile: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        _busy = true;
+        _message = "";
+        try
+        {
+            var (ok, message) = await Gateway.ApplyCaddyfileAsync(_content);
+            if (ok)
+            {
+                await Gateway.WriteCaddyfileAsync(_content);
+                _success = true;
+                _message = "Конфигурация применена и сохранена.";
+            }
+            else
+            {
+                _success = false;
+                _message = "Ошибка: " + message;
+            }
+        }
+        catch (Exception ex)
+        {
+            _success = false;
+            _message = "Ошибка: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

@@ -1,0 +1,44 @@
+@page "/config"
+@attribute [Authorize]
+@inject GatewayService Gateway
+
+<h1>Конфигурация Caddy (JSON)</h1>
+
+<div class="actions">
+    <button @onclick="RefreshAsync" disabled="@_loading">Обновить</button>
+</div>
+
+@if (_loading)
+{
+    <p class="muted">Загрузка…</p>
+}
+else if (!_ok)
+{
+    <div class="alert error">@_error</div>
+}
+else
+{
+    <pre class="card code">@_json</pre>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _ok;
+    private string _error = "";
+    private string _json = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        var (ok, json, error) = await Gateway.GetConfigAsync();
+        _ok = ok;
+        _json = json;
+        _error = error;
+        _loading = false;
+    }
+}

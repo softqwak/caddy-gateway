@@ -1,0 +1,82 @@
+@page "/"
+@attribute [Authorize]
+@inject GatewayService Gateway
+@inject UiSettings Settings
+
+<h1>Обзор шлюза</h1>
+
+@if (_loading)
+{
+    <p class="muted">Проверка состояния admin API Caddy…</p>
+}
+else if (_adminOk)
+{
+    <div class="alert ok">Admin API Caddy доступен. Шлюз отвечает.</div>
+}
+else
+{
+    <div class="alert error">Admin API Caddy недоступен: @_adminError</div>
+}
+
+<div class="grid">
+    <section class="card">
+        <h2>Домены</h2>
+        @if (Settings.Hosts.Count == 0)
+        {
+            <p class="muted">Домены не заданы в окружении UI.</p>
+        }
+        else
+        {
+            <table>
+                <thead>
+                    <tr><th>Роль</th><th>Домен</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var host in Settings.Hosts)
+                    {
+                        <tr>
+                            <td>@host.Label</td>
+                            <td><a href="https://@host.Value/" target="_blank" rel="noreferrer">@host.Value</a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+
+    <section class="card">
+        <h2>Upstream</h2>
+        <table>
+            <tbody>
+                <tr><td>API</td><td><code>@Settings.ApiUpstream</code></td></tr>
+                <tr><td>Frontend</td><td><code>@Settings.FrontendUpstream</code></td></tr>
+                <tr><td>Хаб</td><td><code>@Settings.HubUpstream</code></td></tr>
+                <tr><td>Проверка домена</td><td><code>@Settings.HubAskUrl</code></td></tr>
+            </tbody>
+        </table>
+    </section>
+</div>
+
+<div class="actions">
+    <button @onclick="RefreshAsync" disabled="@_loading">Обновить</button>
+</div>
+
+@code {
+    private bool _loading = true;
+    private bool _adminOk;
+    private string _adminError = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        var (ok, _, error) = await Gateway.GetConfigAsync();
+        _adminOk = ok;
+        _adminError = error;
+        _loading = false;
+    }
+}

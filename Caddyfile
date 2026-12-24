@@ -1,0 +1,258 @@
+{
+    # Admin API доступен только из внутренних сетей Docker (наружу не публикуется).
+    # Используется healthcheck'ом и UI-контейнером (профиль ui).
+    admin 0.0.0.0:2019
+    log {
+        output stderr
+        level ERROR
+    }
+    servers {
+        timeouts {
+            read_body 60s
+            read_header 10s
+            idle 2m
+        }
+    }
+    # On-demand сертификаты для поддоменов (*.HUB_HOST, *.REDIRECT_HOST).
+    # Хаб подтверждает допустимые имена, остальным отвечает 404.
+    on_demand_tls {
+        ask {$HUB_ASK_URL}
+    }
+}
+
+# ---------- общие сниппеты ----------
+
+(public) {
+    @allowed {
+        host {$SITE_HOST}
+        method GET HEAD
+        path /
+    }
+    handle @allowed {
+        reverse_proxy {$API_UPSTREAM} {
+            header_up Host {$SITE_HOST}
+            header_up -Forwarded
+            header_up -X-Forwarded-For
+            header_up -X-Forwarded-Host
+            header_up -X-Forwarded-Proto
+        }
+    }
+    handle {
+        respond 404
+    }
+}
+
+# Защитные заголовки шлюза для приложения и статики.
+(edge) {
+    header {
+        -Server
+        -X-Powered-By
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; media-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    }
+}
+
+(api_cabinet_upstream) {
+    header_up Host {$APP_HOST}
+    header_up -Forwarded
+    header_up -X-Forwarded-For
+    header_up -X-Forwarded-Host
+    header_up -X-Forwarded-Proto
+}
+
+(frontend_upstream) {
+    header_up -Forwarded
+    header_up -X-Forwarded-For
+    header_up -X-Forwarded-Host
+    header_up -X-Forwarded-Proto
+    header_up X-Forwarded-Proto https
+}
+
+# ---------- сайт и приложение ----------
+
+(cabinet) {
+    route {
+        @wrongHost {
+            not host {$APP_HOST}
+        }
+        handle @wrongHost {
+            respond 404
+        }
+        @documents path /api/documents /api/documents/*
+        handle @documents {
+            request_body {
+                max_size 26MB
+            }
+            reverse_proxy {$API_UPSTREAM} {
+                import api_cabinet_upstream
+                transport http {
+                    read_timeout 60s
+                    response_header_timeout 60s
+                }
+            }
+        }
+        @materials path /api/v1/materials /api/v1/materials/*
+        handle @materials {
+            request_body {
+                max_size 26MB
+            }
+            reverse_proxy {$API_UPSTREAM} {
+                import api_cabinet_upstream
+                transport http {
+                    read_timeout 60s
+                    response_header_timeout 60s
+                }
+            }
+        }
+        @rag_document_runs path /api/rag/document-runs
+        handle @rag_document_runs {
+            request_body {
+                max_size 64KB
+            }
+            reverse_proxy {$API_UPSTREAM} {
+                import api_cabinet_upstream
+                transport http {
+                    read_timeout 180s
+                    write_timeout 180s
+                    response_header_timeout 180s
+                }
+            }
+        }
+        @rag_runs path /api/rag/runs
+        handle @rag_runs {
+            request_body {
+                max_size 64KB
+            }
+            reverse_proxy {$API_UPSTREAM} {
+                import api_cabinet_upstream
+                flush_interval -1
+                transport http {
+                    read_timeout 180s
+                    write_timeout 180s
+                    response_header_timeout 180s
+                }
+            }
+        }
+        @api path /api/* /health /auth/start
+        handle @api {
+            request_body {
+                max_size 16KB
+            }
+            reverse_proxy {$API_UPSTREAM} {
+                import api_cabinet_upstream
+                transport http {
+                    read_timeout 60s
+                    response_header_timeout 60s
+                }
+            }
+        }
+        # Статика приложения; API, health и запуск входа обслуживает API-upstream.
+        handle {
+            request_body {
+                max_size 1MB
+            }
+            reverse_proxy {$FRONTEND_UPSTREAM} {
+                import frontend_upstream
+                transport http {
+                    read_timeout 60s
+                    response_header_timeout 60s
+                }
+            }
+        }
+    }
+}
+
+https://{$SITE_HOST} {
+    tls {
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    import public
+}
+
+https://{$APP_HOST} {
+    tls {
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    import edge
+    import cabinet
+}
+
+# ---------- хаб и его поддомены ----------
+{$HUB_HOST} {
+    tls {
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    encode zstd gzip
+    reverse_proxy {$HUB_UPSTREAM} {
+        header_up X-Forwarded-Proto https
+    }
+}
+
+# Поддомены: хаб сам маршрутизирует по Host.
+# www — редирект на основной домен; сертификаты выдаются по on-demand.
+*.{$HUB_HOST} {
+    tls {
+        on_demand
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    @www host www.{$HUB_HOST}
+    handle @www {
+        redir https://{$HUB_HOST}{uri} permanent
+    }
+    handle {
+        encode zstd gzip
+        reverse_proxy {$HUB_UPSTREAM} {
+            header_up X-Forwarded-Proto https
+        }
+    }
+}
+
+# ---------- домен-редирект -> HUB_HOST ----------
+
+{$REDIRECT_HOST} {
+    tls {
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    redir https://{$HUB_HOST}{uri} permanent
+}
+
+*.{$REDIRECT_HOST} {
+    tls {
+        on_demand
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    @www host www.{$REDIRECT_HOST}
+    handle @www {
+        redir https://{$HUB_HOST}{uri} permanent
+    }
+    handle {
+        redir https://{http.request.host.labels.2}.{$HUB_HOST}{uri} permanent
+    }
+}
+
+# Отклоняем запросы с неизвестным Host, даже если TLS-соединение пришло с известным SNI.
+:443 {
+    respond 404
+}

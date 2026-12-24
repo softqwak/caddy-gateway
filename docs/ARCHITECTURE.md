@@ -1,0 +1,123 @@
+# Архитектура
+
+## Назначение
+
+`caddy-gateway` — публичный HTTPS-вход для сервисов, запущенных в Docker:
+
+- контейнер `caddy-gateway` (образ `caddy:2.10-alpine`) слушает `BIND_IP:80/443`,
+  терминирует TLS и проксирует запросы по `Host` и пути во внешнюю сеть
+  `EDGE_NETWORK`;
+- опциональный контейнер `caddy-gateway-ui` (Blazor Server, .NET 10) управляет
+  шлюзом через admin API Caddy и доступен только через `UI_BIND_IP`.
+
+Прикладной логики в шлюзе нет: TLS, маршрутизация, заголовки, лимиты и таймауты.
+
+## Компоненты
+
+| Компонент | Роль | Адрес / доступ |
+|---|---|---|
+| `caddy-gateway` | Caddy: TLS, маршрутизация | `BIND_IP:80`, `BIND_IP:443`; admin API `:2019` только во внутренних сетях Docker |
+| `caddy-gateway-ui` | веб-панель (профиль `ui`) | `UI_BIND_IP:UI_PORT` (по умолчанию `127.0.0.1:8088`) → `:8080` |
+| API-upstream | сайт и API приложения | `API_UPSTREAM` в `EDGE_NETWORK` |
+| Frontend-upstream | статика приложения | `FRONTEND_UPSTREAM` в `EDGE_NETWORK` |
+| Хаб | домен и поддомены, on-demand проверка | `HUB_UPSTREAM` в `EDGE_NETWORK` |
+
+## Сети и тома
+
+| Ресурс | Имя | Назначение |
+|---|---|---|
+| Внешняя сеть | `EDGE_NETWORK` (по умолчанию `gateway-edge-net`) | шлюз ↔ upstream-сервисы |
+| Внутренняя сеть | `caddy-gateway-admin` | шлюз ↔ UI (admin API и проверка TLS) |
+| Том | `caddy-gateway-data` | ACME-аккаунт и сертификаты (`/data`) |
+| Том | `caddy-gateway-config` | конфигурация Caddy (`/config`) |
+
+`Caddyfile` монтируется в `gateway` только для чтения, а в `ui` — для чтения и
+записи (`/config/Caddyfile`), чтобы панель могла сохранять изменения.
+
+## Переменные окружения
+
+| Переменная | Где используется |
+|---|---|
+| `BIND_IP` | порты `gateway` в `compose.yaml` |
+| `ACME_EMAIL` | ACME-регистрация во всех TLS-блоках |
+| `SITE_HOST` | основной сайт, `Host` к API-upstream |
+| `APP_HOST` | приложение, `Host` к API-upstream |
+| `HUB_HOST` | хаб и `*.HUB_HOST` |
+| `REDIRECT_HOST` | домен-редирект и `*.REDIRECT_HOST` |
+| `API_UPSTREAM` | reverse proxy сайта и API приложения |
+| `FRONTEND_UPSTREAM` | reverse proxy статики приложения |
+| `HUB_UPSTREAM` | reverse proxy хаба и поддоменов |
+| `HUB_ASK_URL` | проверка домена для `on_demand_tls` |
+| `EDGE_NETWORK` | имя внешней сети |
+| `UI_BIND_IP`, `UI_PORT` | публикация UI |
+| `UI_USERNAME`, `UI_PASSWORD` | вход в UI |
+| `UI_IMAGE` | образ UI |
+| `GATEWAY_ADMIN_URL` | адрес admin API для UI (по умолчанию `http://gateway:2019`) |
+| `GATEWAY_TLS_HOST`, `GATEWAY_TLS_PORT` | адрес шлюза для проверки сертификатов из UI |
+
+`compose.yaml` передаёт переменные в контейнеры и требует основные из них при
+запуске (`${VAR:?...}`). В `Caddyfile` они подставляются как `{$VAR}`.
+
+## TLS и ACME
+
+- Для основных доменов используется ACME Let's Encrypt с `disable_http_challenge`,
+  то есть проверка **TLS-ALPN-01 на порту 443**.
+- `on_demand_tls` включён для `*.<HUB_HOST>` и `*.<REDIRECT_HOST>`: перед выпуском
+  сертификата Caddy запрашивает `HUB_ASK_URL?domain=<имя>`; ответ `200` разрешает
+  выпуск, любой другой — запрещает.
+- `www.<HUB_HOST>` и `www.<REDIRECT_HOST>` редиректят на `<HUB_HOST>`.
+- Запросы к `REDIRECT_HOST` и его поддоменам редиректятся на `HUB_HOST`.
+
+## Admin API и веб-интерфейс
+
+- В `Caddyfile` admin API слушает `0.0.0.0:2019` внутри контейнера. Порт не
+  публикуется на хост; доступ к нему есть только у контейнеров в сетях
+  `EDGE_NETWORK` и `caddy-gateway-admin`.
+- UI использует admin API для получения JSON-конфигурации (`GET /config/`) и
+  применения `Caddyfile` (`POST /load` с `Content-Type: text/caddyfile`).
+- UI проверяет сертификаты, подключаясь к `GATEWAY_TLS_HOST:GATEWAY_TLS_PORT`
+  с SNI проверяемого домена.
+- Аутентификация UI — cookie-сессия после формы входа; логин и пароль берутся из
+  `UI_USERNAME`/`UI_PASSWORD`. Если `UI_PASSWORD` пуст, вход невозможен.
+- UI собран как Blazor Web App с интерактивным режимом Server (`net10.0`),
+  внешних NuGet-зависимостей нет.
+
+## Compose-сервисы
+
+```yaml
+services:
+  gateway:
+    container_name: caddy-gateway
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    ports:
+      - "${BIND_IP:?set BIND_IP in .env}:80:80"
+      - "${BIND_IP:?set BIND_IP in .env}:443:443"
+    networks: [edge, admin]
+  ui:
+    profiles: ["ui"]
+    container_name: caddy-gateway-ui
+    image: ${UI_IMAGE:-ghcr.io/softqwak/caddy-gateway-ui:0.1.0}
+    build: { context: ./ui }
+    ports:
+      - "${UI_BIND_IP:-127.0.0.1}:${UI_PORT:-8088}:8080"
+    networks: [admin]
+```
+
+- Логи Docker: `json-file`, ротация `10m × 3`; Caddy пишет в `stderr` на уровне
+  `ERROR`.
+- healthcheck шлюза обращается к admin API Caddy на `127.0.0.1:2019` внутри
+  контейнера.
+- Имя проекта Compose — `caddy-gateway`; имена контейнеров и томов фиксированы.
+
+## Устройство Caddyfile
+
+| Блок/сниппет | Назначение |
+|---|---|
+| глобальный блок | `admin`, логи, таймауты сервера, `on_demand_tls` |
+| `public` | основной сайт: `GET/HEAD /` → API-upstream, иначе `404` |
+| `edge` | защитные заголовки приложения |
+| `api_cabinet_upstream` | подмена `Host` на `APP_HOST`, очистка `Forwarded*` |
+| `frontend_upstream` | очистка `Forwarded*`, `X-Forwarded-Proto: https` |
+| `cabinet` | маршруты приложения с лимитами тела и таймаутами |
+
+Глобальные таймауты сервера: `read_body 60s`, `read_header 10s`, `idle 2m`.

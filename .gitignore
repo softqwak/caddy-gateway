@@ -1,0 +1,5 @@
+.local/
+.env
+ui/bin/
+ui/obj/
+*.user

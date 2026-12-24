@@ -1,0 +1,28 @@
+@inherits LayoutComponentBase
+
+<AuthorizeView>
+    <Authorized>
+        <div class="shell">
+            <aside class="sidebar">
+                <div class="brand">caddy-gateway</div>
+                <nav>
+                    <NavLink href="/" Match="NavLinkMatch.All">Обзор</NavLink>
+                    <NavLink href="/certificates">Сертификаты</NavLink>
+                    <NavLink href="/caddyfile">Caddyfile</NavLink>
+                    <NavLink href="/config">Конфигурация</NavLink>
+                </nav>
+                <form method="post" action="/logout" class="logout">
+                    <button type="submit">Выйти</button>
+                </form>
+            </aside>
+            <main class="content">
+                @Body
+            </main>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <main class="login-wrap">
+            @Body
+        </main>
+    </NotAuthorized>
+</AuthorizeView>
