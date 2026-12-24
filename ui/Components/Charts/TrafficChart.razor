@@ -1,0 +1,224 @@
+@using System.Globalization
+@using System.Text
+@using CaddyGateway.Ui.Services
+
+<svg class="traffic-chart" viewBox="0 0 800 250" role="img" aria-label="@AriaLabel" preserveAspectRatio="xMidYMid meet">
+    <defs>
+        <linearGradient id="traffic-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="@_color" stop-opacity="0.34" />
+            <stop offset="100%" stop-color="@_color" stop-opacity="0.01" />
+        </linearGradient>
+    </defs>
+
+    @foreach (var tick in _yTicks)
+    {
+        <line class="chart-grid" x1="@Fmt(Left)" y1="@Fmt(tick.Y)" x2="@Fmt(Width - Right)" y2="@Fmt(tick.Y)" />
+        @SvgText(Left - 8, tick.Y + 4, tick.Label, "end", "chart-axis-label")
+    }
+    <line class="chart-axis" x1="@Fmt(Left)" y1="@Fmt(Top + PlotHeight)" x2="@Fmt(Width - Right)" y2="@Fmt(Top + PlotHeight)" />
+
+    @if (Buckets.Count == 0)
+    {
+        @SvgText(Width / 2, Top + PlotHeight / 2, "Нет данных за выбранный период", "middle", "chart-empty")
+    }
+    else
+    {
+        <path d="@_areaPath" fill="url(#traffic-fill)" />
+        <path d="@_linePath" fill="none" stroke="@_color" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+        @foreach (var label in _xLabels)
+        {
+            @SvgText(label.X, Height - 10, label.Label, "middle", "chart-axis-label")
+        }
+        @if (_points.Count > 0)
+        {
+            var last = _points[^1];
+            <circle class="chart-last-dot" cx="@Fmt(last.X)" cy="@Fmt(last.Y)" r="3.5" fill="@_color" />
+        }
+    }
+
+    @for (var i = 0; i < _points.Count; i++)
+    {
+        var point = _points[i];
+        var bucket = Buckets[i];
+        var tipX = Math.Clamp(point.X - 80, Left, Width - Right - 160);
+        <g class="chart-col">
+            <rect class="chart-hit" x="@Fmt(point.HitX)" y="@Fmt(Top)" width="@Fmt(point.HitWidth)" height="@Fmt(PlotHeight)" />
+            <line class="chart-hover-line" x1="@Fmt(point.X)" y1="@Fmt(Top)" x2="@Fmt(point.X)" y2="@Fmt(Top + PlotHeight)" />
+            <circle class="chart-dot" cx="@Fmt(point.X)" cy="@Fmt(point.Y)" r="4.5" fill="@_color" />
+            <g class="chart-tip" transform="translate(@Fmt(tipX) 8)">
+                <rect width="160" height="48" rx="8" class="chart-tip-bg" />
+                @SvgText(11, 19, bucket.Start.ToLocalTime().ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture), null, "chart-tip-title")
+                @SvgText(11, 37, FormatBucketValue(bucket), null, "chart-tip-value")
+            </g>
+        </g>
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<TimeBucket> Buckets { get; set; } = [];
+
+    [Parameter]
+    public TrafficMetric Metric { get; set; }
+
+    [Parameter]
+    public string AriaLabel { get; set; } = "График трафика";
+
+    private const double Width = 800;
+    private const double Height = 250;
+    private const double Left = 54;
+    private const double Right = 16;
+    private const double Top = 16;
+    private const double Bottom = 34;
+
+    private static double PlotWidth => Width - Left - Right;
+    private static double PlotHeight => Height - Top - Bottom;
+
+    private List<ChartPoint> _points = [];
+    private List<YTick> _yTicks = [];
+    private List<XLabel> _xLabels = [];
+    private string _linePath = "";
+    private string _areaPath = "";
+    private string _color = "#4da3ff";
+
+    protected override void OnParametersSet()
+    {
+        Build();
+    }
+
+    private void Build()
+    {
+        _color = Metric switch
+        {
+            TrafficMetric.Errors => "#f85149",
+            TrafficMetric.Latency => "#d29922",
+            TrafficMetric.Bytes => "#2dd4bf",
+            _ => "#4da3ff",
+        };
+
+        var values = Buckets.Select(ValueOf).ToList();
+        var max = values.Count > 0 ? values.Max() : 0;
+        var axisMax = NiceCeil(max * 1.12);
+        _yTicks = [];
+        for (var i = 0; i <= 4; i++)
+        {
+            var value = axisMax * (4 - i) / 4;
+            _yTicks.Add(new YTick(Top + PlotHeight * i / 4, FormatAxis(value)));
+        }
+
+        _points = [];
+        _xLabels = [];
+        _linePath = "";
+        _areaPath = "";
+        if (Buckets.Count == 0)
+        {
+            return;
+        }
+
+        var count = Buckets.Count;
+        var columnWidth = PlotWidth / count;
+        var coordinates = new List<(double X, double Y)>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var x = Left + (i + 0.5) * columnWidth;
+            var y = Top + PlotHeight - (values[i] / axisMax) * PlotHeight;
+            _points.Add(new ChartPoint(x, y, Left + i * columnWidth, columnWidth));
+            coordinates.Add((x, y));
+        }
+
+        _linePath = BuildSmoothPath(coordinates);
+        if (coordinates.Count > 1)
+        {
+            var baseline = Top + PlotHeight;
+            _areaPath = FormattableString.Invariant(
+                $"{_linePath} L{coordinates[^1].X:0.##},{baseline:0.##} L{coordinates[0].X:0.##},{baseline:0.##} Z");
+        }
+
+        var step = Math.Max(1, (int)Math.Ceiling(count / 7.0));
+        for (var i = 0; i < count; i += step)
+        {
+            _xLabels.Add(new XLabel(_points[i].X, Buckets[i].Label));
+        }
+    }
+
+    private double ValueOf(TimeBucket bucket) => Metric switch
+    {
+        TrafficMetric.Errors => bucket.Errors,
+        TrafficMetric.Latency => bucket.AvgDurationMs,
+        TrafficMetric.Bytes => bucket.Bytes,
+        _ => bucket.Count,
+    };
+
+    private string FormatBucketValue(TimeBucket bucket) => Metric switch
+    {
+        TrafficMetric.Errors => $"{DisplayFormat.Count(bucket.Errors)} ош. · {bucket.Count4xx} 4xx · {bucket.Count5xx} 5xx",
+        TrafficMetric.Latency => $"средняя {DisplayFormat.Duration(bucket.AvgDurationMs)}",
+        TrafficMetric.Bytes => DisplayFormat.Bytes(bucket.Bytes),
+        _ => $"{DisplayFormat.Count(bucket.Count)} запр. · {DisplayFormat.Count(bucket.Errors)} ош.",
+    };
+
+    private string FormatAxis(double value) => Metric switch
+    {
+        TrafficMetric.Bytes => DisplayFormat.Bytes(value),
+        TrafficMetric.Latency => DisplayFormat.Duration(value),
+        _ => DisplayFormat.CompactCount(value),
+    };
+
+    private static string BuildSmoothPath(IReadOnlyList<(double X, double Y)> points)
+    {
+        if (points.Count == 0)
+        {
+            return "";
+        }
+        if (points.Count == 1)
+        {
+            return FormattableString.Invariant($"M{points[0].X:0.##},{points[0].Y:0.##}");
+        }
+
+        var builder = new StringBuilder();
+        builder.Append(FormattableString.Invariant($"M{points[0].X:0.##},{points[0].Y:0.##}"));
+        for (var i = 0; i < points.Count - 1; i++)
+        {
+            var p0 = i == 0 ? points[i] : points[i - 1];
+            var p1 = points[i];
+            var p2 = points[i + 1];
+            var p3 = i + 2 < points.Count ? points[i + 2] : p2;
+            var c1x = p1.X + (p2.X - p0.X) / 6;
+            var c1y = Math.Clamp(p1.Y + (p2.Y - p0.Y) / 6, Top, Top + PlotHeight);
+            var c2x = p2.X - (p3.X - p1.X) / 6;
+            var c2y = Math.Clamp(p2.Y - (p3.Y - p1.Y) / 6, Top, Top + PlotHeight);
+            builder.Append(FormattableString.Invariant(
+                $" C{c1x:0.##},{c1y:0.##} {c2x:0.##},{c2y:0.##} {p2.X:0.##},{p2.Y:0.##}"));
+        }
+        return builder.ToString();
+    }
+
+    private static double NiceCeil(double value)
+    {
+        if (!double.IsFinite(value) || value <= 0)
+        {
+            return 1;
+        }
+
+        var exponent = Math.Floor(Math.Log10(value));
+        var fraction = value / Math.Pow(10, exponent);
+        var nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
+        return nice * Math.Pow(10, exponent);
+    }
+
+    private static string Fmt(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static MarkupString SvgText(double x, double y, string value, string? anchor = null, string? cssClass = null)
+    {
+        var anchorAttribute = anchor is null ? "" : $" text-anchor=\"{anchor}\"";
+        var classAttribute = cssClass is null ? "" : $" class=\"{cssClass}\"";
+        var markup = string.Create(
+            CultureInfo.InvariantCulture,
+            $"<text x=\"{x:0.##}\" y=\"{y:0.##}\"{anchorAttribute}{classAttribute}>{System.Net.WebUtility.HtmlEncode(value)}</text>");
+        return (MarkupString)markup;
+    }
+
+    private sealed record ChartPoint(double X, double Y, double HitX, double HitWidth);
+    private sealed record YTick(double Y, string Label);
+    private sealed record XLabel(double X, string Label);
+}

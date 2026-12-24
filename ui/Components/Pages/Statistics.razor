@@ -1,138 +1,438 @@
 @page "/statistics"
 @attribute [Authorize]
 @implements IDisposable
+@using System.Globalization
 @inject AccessLogService AccessLog
 @inject UiSettings Settings
 
-<h1>Статистика запросов</h1>
-<p class="muted">По данным JSON access-лога Caddy (последние ~2 МБ файла <code>@Settings.AccessLogPath</code>).</p>
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Access-лог Caddy · live</div>
+        <h1>Статистика запросов</h1>
+        <p class="muted">JSON access-лог шлюза: текущий <code>@Settings.AccessLogPath</code> и ротированные архивы <code>.log.gz</code> (хранение до 30 дней). Данные обновляются в реальном времени без перезагрузки страницы.</p>
+    </div>
+    <div class="live-toolbar">
+        <div class="live-status @(_auto ? "on" : "")">
+            <span class="live-dot"></span>
+            @(_auto ? $"LIVE · каждые {_intervalSeconds} с" : "Пауза")
+        </div>
+        <button @onclick="() => LoadAsync()" disabled="@_busy">@(_busy ? "Загрузка…" : "Обновить")</button>
+    </div>
+</div>
 
-<div class="toolbar">
-    <button @onclick="LoadAsync" disabled="@_busy">@(_busy ? "Загрузка…" : "Обновить")</button>
-    <label class="checkbox">
-        <input type="checkbox" checked="@_auto" @onchange="ToggleAuto" />
-        Автообновление (5 с)
-    </label>
-    @if (_error is not null)
-    {
-        <span class="badge error">@_error</span>
-    }
+<div class="control-bar card">
+    <div class="control-group">
+        <span class="control-label">Период</span>
+        <div class="segmented">
+            @foreach (var period in Periods)
+            {
+                <button class="@(_periodKey == period.Key ? "active" : null)" title="@(period.Window is null ? "Все сохранённые логи (до 30 дней)" : null)" @onclick="() => SelectPeriodAsync(period)">@period.Label</button>
+            }
+        </div>
+    </div>
+    <div class="control-group">
+        <span class="control-label">Обновление</span>
+        <div class="segmented compact">
+            @foreach (var interval in Intervals)
+            {
+                <button class="@(_intervalSeconds == interval.Seconds ? "active" : null)" @onclick="() => SelectInterval(interval.Seconds)">@interval.Label</button>
+            }
+        </div>
+        <label class="checkbox">
+            <input type="checkbox" checked="@_auto" @onchange="ToggleAuto" />
+            Авто
+        </label>
+    </div>
+    <div class="control-meta">
+        <span class="muted small">Обновлено: @(_lastUpdated?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—")</span>
+        @if (_error is not null)
+        {
+            <span class="badge error">@_error</span>
+        }
+    </div>
 </div>
 
 @if (_snapshot is null)
 {
-    <p class="muted">Загрузка…</p>
+    <section class="card">
+        <p class="muted">Загрузка статистики…</p>
+    </section>
 }
 else
 {
     var s = _snapshot;
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-value">@s.TotalRequests</div>
-            <div class="stat-label">Запросов в выборке</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@s.RequestsLastMinute</div>
-            <div class="stat-label">За последнюю минуту</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@(s.TotalRequests > 0 ? (100.0 * (s.Count4xx + s.Count5xx) / s.TotalRequests).ToString("0.0") : "0")%</div>
-            <div class="stat-label">Ошибки (4xx+5xx)</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@s.AvgDurationMs.ToString("0.0") мс</div>
-            <div class="stat-label">Средняя длительность</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@FormatBytes(s.TotalBytes)</div>
-            <div class="stat-label">Отдано байт</div>
-        </div>
+    <div class="meta-strip">
+        <span><b>@DisplayFormat.Count(s.TotalRequests)</b> запросов в выборке</span>
+        @if (s.SampleRequests > s.TotalRequests)
+        {
+            <span class="muted">из @DisplayFormat.Count(s.SampleRequests) загруженных</span>
+        }
+        @if (s.ArchiveFiles > 0)
+        {
+            <span class="muted">архивов: @s.ArchiveFiles</span>
+        }
+        @if (s.IsPartial)
+        {
+            <span class="badge error" title="Слишком большой объём логов: загружены последние доступные записи, самые старые архивы пропущены.">выборка ограничена</span>
+        }
+        @if (s.EarliestEntry is { } first && s.LatestEntry is { } last)
+        {
+            <span class="muted">@first.ToLocalTime().ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture) — @last.ToLocalTime().ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture)</span>
+        }
+        <span class="muted">записей в потоке: @s.Recent.Count</span>
     </div>
 
-    <div class="grid">
-        <section class="card">
-            <h2>Запросы по минутам</h2>
-            @{
-                var max = Math.Max(1, s.Timeline.Max(x => x.Count));
-            }
-            <div class="chart">
-                @foreach (var bucket in s.Timeline)
-                {
-                    var height = Math.Max(2, (int)Math.Round(100.0 * bucket.Count / max));
-                    <div class="bar-col" title="@bucket.Label — @bucket.Count">
-                        <div class="bar-value">@(bucket.Count > 0 ? bucket.Count.ToString() : "")</div>
-                        <div class="bar" style="height:@(height)%"></div>
-                        <div class="bar-label">@bucket.Label</div>
-                    </div>
-                }
+    <div class="kpi-grid">
+        <article class="stat-card kpi-card">
+            <div class="kpi-top">
+                <span class="kpi-label">Запросы</span>
+                <span class="@TrendCss(s.RequestsChangePercent, higherIsBetter: true)">@TrendArrow(s.RequestsChangePercent) @TrendText(s.RequestsChangePercent)</span>
+            </div>
+            <div class="kpi-value">@DisplayFormat.Count(s.TotalRequests)</div>
+            <div class="kpi-sub">за минуту: <strong>@DisplayFormat.Count(s.RequestsLastMinute)</strong> · пик @DisplayFormat.Count(s.PeakRequestsPerMinute)/мин</div>
+            <Sparkline Values="RequestsSeries" Color="#4da3ff" />
+        </article>
+        <article class="stat-card kpi-card">
+            <div class="kpi-top">
+                <span class="kpi-label">Ошибки 4xx + 5xx</span>
+                <span class="@TrendCss(s.ErrorRateChangePp, higherIsBetter: false)">@TrendArrow(s.ErrorRateChangePp) @TrendText(s.ErrorRateChangePp, absolutePp: true)</span>
+            </div>
+            <div class="kpi-value @(s.ErrorRate >= 5 ? "text-error" : s.ErrorRate > 0 ? "text-warn" : null)">@DisplayFormat.Percent(s.ErrorRate)</div>
+            <div class="kpi-sub">4xx: @DisplayFormat.Count(s.Count4xx) · 5xx: @DisplayFormat.Count(s.Count5xx)</div>
+            <Sparkline Values="ErrorsSeries" Color="#f85149" />
+        </article>
+        <article class="stat-card kpi-card">
+            <div class="kpi-top">
+                <span class="kpi-label">Задержка p95</span>
+                <span class="@TrendCss(s.AvgDurationChangePercent, higherIsBetter: false)">@TrendArrow(s.AvgDurationChangePercent) @TrendText(s.AvgDurationChangePercent)</span>
+            </div>
+            <div class="kpi-value">@DisplayFormat.Duration(s.P95DurationMs)</div>
+            <div class="kpi-sub">p50 @DisplayFormat.Duration(s.P50DurationMs) · средняя @DisplayFormat.Duration(s.AvgDurationMs)</div>
+            <Sparkline Values="LatencySeries" Color="#d29922" />
+        </article>
+        <article class="stat-card kpi-card">
+            <div class="kpi-top">
+                <span class="kpi-label">Отдано трафика</span>
+                <span class="@TrendCss(s.BytesChangePercent, higherIsBetter: true, neutral: true)">@TrendArrow(s.BytesChangePercent) @TrendText(s.BytesChangePercent)</span>
+            </div>
+            <div class="kpi-value">@DisplayFormat.Bytes(s.TotalBytes)</div>
+            <div class="kpi-sub">≈ @DisplayFormat.Bytes(s.BytesPerRequest) на запрос</div>
+            <Sparkline Values="BytesSeries" Color="#2dd4bf" />
+        </article>
+        <article class="stat-card kpi-card">
+            <div class="kpi-top">
+                <span class="kpi-label">Клиенты</span>
+                <span class="trend neutral">@s.UniqueHosts дом. · @s.UniquePaths путей</span>
+            </div>
+            <div class="kpi-value">@DisplayFormat.Count(s.UniqueIps)</div>
+            <div class="kpi-sub">уникальных IP · максимум одновременно: @DisplayFormat.Count(s.Timeline.Select(b => b.UniqueClients).DefaultIfEmpty(0).Max())</div>
+            <Sparkline Values="ClientsSeries" Color="#a78bfa" />
+        </article>
+    </div>
+
+    <div class="stats-layout">
+        <section class="card span-8 chart-card">
+            <div class="card-head">
+                <div>
+                    <h2>Динамика трафика</h2>
+                    <p class="muted small">@MetricDescription(_metric)</p>
+                </div>
+                <div class="segmented compact">
+                    @foreach (var option in MetricOptions)
+                    {
+                        <button class="@(_metric == option.Metric ? "active" : null)" @onclick="() => SelectMetric(option.Metric)">@option.Label</button>
+                    }
+                </div>
+            </div>
+            <TrafficChart Buckets="s.Timeline" Metric="_metric" AriaLabel="Динамика трафика" />
+            <div class="chart-foot">
+                <span><span class="legend-dot" style="background:@SeriesColor(_metric)"></span> @MetricAxisLabel(_metric)</span>
+                <span class="muted">Наведите на график, чтобы увидеть точное значение интервала.</span>
             </div>
         </section>
 
-        <section class="card">
-            <h2>Коды ответов</h2>
-            <table>
-                <tbody>
-                    <tr><td><span class="badge ok">2xx</span></td><td>@s.Count2xx</td></tr>
-                    <tr><td><span class="badge info">3xx</span></td><td>@s.Count3xx</td></tr>
-                    <tr><td><span class="badge warn">4xx</span></td><td>@s.Count4xx</td></tr>
-                    <tr><td><span class="badge error">5xx</span></td><td>@s.Count5xx</td></tr>
-                </tbody>
-            </table>
+        <section class="card span-4">
+            <div class="card-head">
+                <div>
+                    <h2>Коды ответов</h2>
+                    <p class="muted small">Доля классов статусов</p>
+                </div>
+            </div>
+            <div class="donut-wrap">
+                <div class="donut" style="@DonutStyle(s)">
+                    <div class="donut-hole">
+                        <strong>@DisplayFormat.Percent(s.SuccessRate)</strong>
+                        <span>2xx</span>
+                    </div>
+                </div>
+                <div class="legend">
+                    <div class="legend-row">
+                        <span class="legend-dot" style="background:#3fb950"></span>
+                        <span class="legend-name">2xx</span>
+                        <b>@DisplayFormat.Count(s.Count2xx)</b>
+                        <span class="muted">@DisplayFormat.Share(ShareOf(s.Count2xx, s.TotalRequests))</span>
+                    </div>
+                    <div class="legend-row">
+                        <span class="legend-dot" style="background:#4da3ff"></span>
+                        <span class="legend-name">3xx</span>
+                        <b>@DisplayFormat.Count(s.Count3xx)</b>
+                        <span class="muted">@DisplayFormat.Share(ShareOf(s.Count3xx, s.TotalRequests))</span>
+                    </div>
+                    <div class="legend-row">
+                        <span class="legend-dot" style="background:#d29922"></span>
+                        <span class="legend-name">4xx</span>
+                        <b>@DisplayFormat.Count(s.Count4xx)</b>
+                        <span class="muted">@DisplayFormat.Share(ShareOf(s.Count4xx, s.TotalRequests))</span>
+                    </div>
+                    <div class="legend-row">
+                        <span class="legend-dot" style="background:#f85149"></span>
+                        <span class="legend-name">5xx</span>
+                        <b>@DisplayFormat.Count(s.Count5xx)</b>
+                        <span class="muted">@DisplayFormat.Share(ShareOf(s.Count5xx, s.TotalRequests))</span>
+                    </div>
+                    @if (s.CountOther > 0)
+                    {
+                        <div class="legend-row">
+                            <span class="legend-dot" style="background:#8b98a5"></span>
+                            <span class="legend-name">Прочие</span>
+                            <b>@DisplayFormat.Count(s.CountOther)</b>
+                            <span class="muted">@DisplayFormat.Share(ShareOf(s.CountOther, s.TotalRequests))</span>
+                        </div>
+                    }
+                </div>
+            </div>
+            @if (s.StatusCodes.Count > 0)
+            {
+                var statusMax = s.StatusCodes.Max(x => x.Count);
+                <div class="status-list">
+                    <h3>Топ статусов</h3>
+                    @foreach (var status in s.StatusCodes.Take(7))
+                    {
+                        <div class="status-row" title="@status.Code — @status.Count запросов (@DisplayFormat.Share(status.Share))">
+                            <span class="badge @StatusClass(status.Code)">@status.Code</span>
+                            <div class="bar-track"><div class="bar-fill" style="width:@BarWidth(status.Count, statusMax)"></div></div>
+                            <span class="status-count">@DisplayFormat.Count(status.Count)</span>
+                        </div>
+                    }
+                </div>
+            }
         </section>
     </div>
 
-    <div class="grid">
-        <section class="card">
-            <h2>Топ доменов</h2>
-            @if (s.TopHosts.Count == 0)
-            {
-                <p class="muted">Запросов пока нет.</p>
+    <div class="stats-layout">
+        <section class="card span-7">
+            <div class="card-head">
+                <div>
+                    <h2>Распределение задержек</h2>
+                    <p class="muted small">Гистограмма времени ответа и перцентили</p>
+                </div>
+                <div class="pct-row">
+                    <span class="pct-chip"><b>p50</b> @DisplayFormat.Duration(s.P50DurationMs)</span>
+                    <span class="pct-chip"><b>p90</b> @DisplayFormat.Duration(s.P90DurationMs)</span>
+                    <span class="pct-chip"><b>p95</b> @DisplayFormat.Duration(s.P95DurationMs)</span>
+                    <span class="pct-chip"><b>p99</b> @DisplayFormat.Duration(s.P99DurationMs)</span>
+                </div>
+            </div>
+            @{
+                var histMax = Math.Max(1, s.LatencyHistogram.Select(x => x.Count).DefaultIfEmpty(0).Max());
             }
-            else
-            {
-                <table>
-                    <thead><tr><th>Домен</th><th>Запросов</th></tr></thead>
-                    <tbody>
-                        @foreach (var item in s.TopHosts)
-                        {
-                            <tr><td>@item.Name</td><td>@item.Count</td></tr>
-                        }
-                    </tbody>
-                </table>
-            }
+            <div class="histogram">
+                @foreach (var bucket in s.LatencyHistogram)
+                {
+                    <div class="hist-col" title="@bucket.Label — @bucket.Count запросов (@DisplayFormat.Share(bucket.Share))">
+                        <div class="hist-value">@(bucket.Count > 0 ? DisplayFormat.Count(bucket.Count) : "")</div>
+                        <div class="hist-track">
+                            <div class="hist-bar" style="height:@HistHeight(bucket.Count, histMax)"></div>
+                        </div>
+                        <div class="hist-label">@bucket.Label</div>
+                    </div>
+                }
+            </div>
+            <div class="latency-foot">
+                <span>средняя <b>@DisplayFormat.Duration(s.AvgDurationMs)</b></span>
+                <span>максимум <b>@DisplayFormat.Duration(s.MaxDurationMs)</b></span>
+                <span>разброс σ <b>@DisplayFormat.Duration(s.StdDevDurationMs)</b></span>
+            </div>
         </section>
 
-        <section class="card">
-            <h2>Топ путей</h2>
-            @if (s.TopPaths.Count == 0)
-            {
-                <p class="muted">Запросов пока нет.</p>
-            }
-            else
-            {
-                <table>
-                    <thead><tr><th>Хост и путь</th><th>Запросов</th></tr></thead>
-                    <tbody>
-                        @foreach (var item in s.TopPaths)
-                        {
-                            <tr><td class="break">@item.Name</td><td>@item.Count</td></tr>
-                        }
-                    </tbody>
-                </table>
-            }
+        <section class="card span-5">
+            <div class="card-head">
+                <div>
+                    <h2>Методы и протоколы</h2>
+                    <p class="muted small">Как клиенты обращаются к шлюзу</p>
+                </div>
+            </div>
+            <div class="split-lists">
+                <div>
+                    <h3>Методы</h3>
+                    @if (s.Methods.Count == 0)
+                    {
+                        <p class="muted small">Нет данных.</p>
+                    }
+                    @foreach (var item in s.Methods.Take(7))
+                    {
+                        <div class="bar-row">
+                            <div class="bar-row-head">
+                                <span>@item.Name</span>
+                                <b>@DisplayFormat.Count(item.Count) · @DisplayFormat.Share(item.Share)</b>
+                            </div>
+                            <div class="bar-track"><div class="bar-fill" style="width:@ShareWidth(item.Share)"></div></div>
+                        </div>
+                    }
+                </div>
+                <div>
+                    <h3>Протоколы</h3>
+                    @if (s.Protocols.Count == 0)
+                    {
+                        <p class="muted small">Нет данных.</p>
+                    }
+                    @foreach (var item in s.Protocols.Take(7))
+                    {
+                        <div class="bar-row">
+                            <div class="bar-row-head">
+                                <span>@item.Name</span>
+                                <b>@DisplayFormat.Count(item.Count) · @DisplayFormat.Share(item.Share)</b>
+                            </div>
+                            <div class="bar-track"><div class="bar-fill" style="width:@ShareWidth(item.Share)"></div></div>
+                        </div>
+                    }
+                </div>
+            </div>
         </section>
     </div>
 
-    <section class="card">
-        <h2>Последние запросы</h2>
-        @if (s.Recent.Count == 0)
+    <section class="card breakdown-card">
+        <div class="card-head">
+            <div>
+                <h2>Разрезы и необычные сортировки</h2>
+                <p class="muted small">Ищите тяжёлые, медленные, аварийные, шумные и нестабильные места шлюза.</p>
+            </div>
+            <div class="segmented compact">
+                @foreach (var kind in BreakdownKinds)
+                {
+                    <button class="@(_breakdownKind == kind.Kind ? "active" : null)" @onclick="() => SelectBreakdownKind(kind.Kind)">@kind.Label</button>
+                }
+            </div>
+        </div>
+        <div class="sort-bar">
+            <div class="sort-pills">
+                @foreach (var option in SortOptions)
+                {
+                    <button class="pill @(_sortPreset == option.Preset ? "active" : null)" title="@option.Description" @onclick="() => SelectSort(option.Preset)">@option.Label</button>
+                }
+            </div>
+            <button class="pill direction" title="Переключить направление сортировки" @onclick="ToggleSortDirection">
+                @(_sortAscending ? "↑ по возрастанию" : "↓ по убыванию")
+            </button>
+        </div>
+        @{
+            var breakdown = SortedBreakdown;
+            var sourceCount = SourceItems.Count;
+            var breakdownMax = breakdown.Count > 0 ? breakdown.Max(x => x.Count) : 1;
+        }
+        @if (sourceCount == 0)
         {
-            <p class="muted">Записей в access-логе пока нет.</p>
+            <p class="muted">Нет данных для выбранного разреза.</p>
         }
         else
         {
             <div class="table-scroll">
-                <table class="compact">
+                <table class="data-table breakdown-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>@BreakdownNameLabel(_breakdownKind)</th>
+                            <th>Запросы</th>
+                            <th>Трафик</th>
+                            <th>Ср.</th>
+                            <th>p95</th>
+                            <th>Ошибки</th>
+                            <th>Клиенты</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var i = 0; i < breakdown.Count; i++)
+                        {
+                            var item = breakdown[i];
+                            <tr>
+                                <td class="rank">@(i + 1)</td>
+                                <td class="name-cell"><span class="breakdown-name" title="@item.Name">@item.Name</span></td>
+                                <td>
+                                    <div class="count-cell">
+                                        <b>@DisplayFormat.Count(item.Count)</b>
+                                        <span class="muted small">@DisplayFormat.Share(item.Share)</span>
+                                    </div>
+                                    <div class="bar-track tiny"><div class="bar-fill" style="width:@BarWidth(item.Count, breakdownMax)"></div></div>
+                                </td>
+                                <td class="nowrap">@DisplayFormat.Bytes(item.Bytes)</td>
+                                <td class="nowrap"><span class="@LatencyClass(item.AvgDurationMs)">@DisplayFormat.Duration(item.AvgDurationMs)</span></td>
+                                <td class="nowrap"><span class="@LatencyClass(item.P95DurationMs)">@DisplayFormat.Duration(item.P95DurationMs)</span></td>
+                                <td class="nowrap">
+                                    @if (item.ErrorCount > 0)
+                                    {
+                                        <span class="badge @ErrorBadgeClass(item.ErrorRate)">@DisplayFormat.Percent(item.ErrorRate)</span>
+                                        <div class="muted small">@DisplayFormat.Count(item.ErrorCount) шт.</div>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">—</span>
+                                    }
+                                </td>
+                                <td>@DisplayFormat.Count(item.UniqueClients)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="card-foot">
+                <span class="muted small">Показано @breakdown.Count из @sourceCount · в выборку сортировок входят частые, тяжёлые, медленные и аварийные элементы.</span>
+                @if (sourceCount > 15)
+                {
+                    <button class="link-btn" @onclick="ToggleShowAll">@(_showAllBreakdown ? "Свернуть" : "Показать все")</button>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <div>
+                <h2>Поток запросов</h2>
+                <p class="muted small">Последние 100 записей из access-лога · обновляются в реальном времени</p>
+            </div>
+        </div>
+        <div class="recent-controls">
+            <div class="control-group">
+                <span class="control-label">Фильтр</span>
+                <div class="segmented compact">
+                    @foreach (var filter in RecentFilters)
+                    {
+                        <button class="@(_recentFilter == filter.Filter ? "active" : null)" title="@filter.Description" @onclick="() => SelectRecentFilter(filter.Filter)">@filter.Label</button>
+                    }
+                </div>
+            </div>
+            <div class="control-group">
+                <span class="control-label">Сортировка</span>
+                <div class="segmented compact">
+                    @foreach (var sort in RecentSorts)
+                    {
+                        <button class="@(_recentSort == sort.Sort ? "active" : null)" @onclick="() => SelectRecentSort(sort.Sort)">@sort.Label</button>
+                    }
+                </div>
+            </div>
+        </div>
+        @{
+            var recent = RecentEntries;
+            var maxRecentMs = recent.Count > 0 ? recent.Max(x => x.DurationMs) : 1;
+        }
+        @if (recent.Count == 0)
+        {
+            <p class="muted">Записей по выбранному фильтру нет.</p>
+        }
+        else
+        {
+            <div class="table-scroll recent-scroll">
+                <table class="compact data-table recent-table">
                     <thead>
                         <tr>
                             <th>Время</th>
@@ -140,23 +440,30 @@ else
                             <th>Хост</th>
                             <th>URI</th>
                             <th>Код</th>
-                            <th>мс</th>
+                            <th>Задержка</th>
                             <th>Байт</th>
                             <th>IP</th>
+                            <th>Прото</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var e in s.Recent.Take(50))
+                        @foreach (var e in recent)
                         {
-                            <tr>
-                                <td>@e.Timestamp.ToLocalTime().ToString("HH:mm:ss")</td>
-                                <td><code>@e.Method</code></td>
+                            <tr title="@e.UserAgent">
+                                <td>@e.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)</td>
+                                <td><span class="method-badge">@e.Method</span></td>
                                 <td>@e.Host</td>
-                                <td class="break">@e.Uri</td>
+                                <td class="break"><span class="uri-text" title="@e.Uri">@e.Uri</span></td>
                                 <td><span class="badge @StatusClass(e.Status)">@e.Status</span></td>
-                                <td>@e.DurationMs.ToString("0.0")</td>
-                                <td>@e.Size</td>
+                                <td>
+                                    <div class="cell-meter">
+                                        <span>@DisplayFormat.Duration(e.DurationMs)</span>
+                                        <i style="width:@BarWidth(e.DurationMs, maxRecentMs)"></i>
+                                    </div>
+                                </td>
+                                <td class="nowrap">@DisplayFormat.Bytes(e.Size)</td>
                                 <td>@e.RemoteIp</td>
+                                <td><span class="muted">@(string.IsNullOrEmpty(e.Protocol) ? "—" : e.Protocol)</span></td>
                             </tr>
                         }
                     </tbody>
@@ -170,8 +477,143 @@ else
     private TrafficSnapshot? _snapshot;
     private bool _busy;
     private bool _auto = true;
+    private int _intervalSeconds = 1;
+    private string _periodKey = "all";
     private string? _error;
+    private DateTime? _lastUpdated;
     private Timer? _timer;
+    private TrafficMetric _metric = TrafficMetric.Requests;
+    private BreakdownKind _breakdownKind = BreakdownKind.Paths;
+    private SortPreset _sortPreset = SortPreset.Popular;
+    private bool _sortAscending;
+    private bool _showAllBreakdown;
+    private RecentFilter _recentFilter = RecentFilter.All;
+    private RecentSort _recentSort = RecentSort.Newest;
+
+    private static readonly PeriodOption[] Periods =
+    [
+        new("5m", "5 мин", TimeSpan.FromMinutes(5)),
+        new("15m", "15 мин", TimeSpan.FromMinutes(15)),
+        new("1h", "1 ч", TimeSpan.FromHours(1)),
+        new("6h", "6 ч", TimeSpan.FromHours(6)),
+        new("24h", "24 ч", TimeSpan.FromHours(24)),
+        new("72h", "72 ч", TimeSpan.FromHours(72)),
+        new("all", "Всё", null),
+    ];
+
+    private static readonly IntervalOption[] Intervals =
+    [
+        new(1, "1 с"),
+        new(2, "2 с"),
+        new(5, "5 с"),
+        new(10, "10 с"),
+    ];
+
+    private static readonly MetricOption[] MetricOptions =
+    [
+        new(TrafficMetric.Requests, "Запросы"),
+        new(TrafficMetric.Errors, "Ошибки"),
+        new(TrafficMetric.Latency, "Задержка"),
+        new(TrafficMetric.Bytes, "Трафик"),
+    ];
+
+    private static readonly KindOption[] BreakdownKinds =
+    [
+        new(BreakdownKind.Paths, "Пути"),
+        new(BreakdownKind.Hosts, "Домены"),
+        new(BreakdownKind.Ips, "IP-клиенты"),
+        new(BreakdownKind.UserAgents, "User-Agent"),
+    ];
+
+    private static readonly SortOption[] SortOptions =
+    [
+        new(SortPreset.Popular, "Популярные", "Больше всего запросов", false),
+        new(SortPreset.Heavy, "Тяжеловесы", "Больше всего отдано байт", false),
+        new(SortPreset.Slow, "Тормоза", "Самая высокая средняя задержка", false),
+        new(SortPreset.Tail, "Хвост задержек", "Самый высокий p95 — редкие всплески", false),
+        new(SortPreset.Errors, "Аварийные", "Максимальная доля ошибок 4xx/5xx", false),
+        new(SortPreset.TimeSink, "Пожиратели времени", "Суммарное время обработки запросов", false),
+        new(SortPreset.Noisy, "Шумные", "Максимум уникальных клиентов", false),
+        new(SortPreset.HeavyRequest, "Тяжёлый запрос", "Средний размер ответа на запрос", false),
+        new(SortPreset.Jittery, "Нестабильные", "Наибольший разброс задержки (σ)", false),
+        new(SortPreset.Rare, "Редкие", "Минимум запросов — сначала редкие", true),
+    ];
+
+    private static readonly RecentFilterOption[] RecentFilters =
+    [
+        new(RecentFilter.All, "Все", "Все последние запросы"),
+        new(RecentFilter.Errors, "Ошибки", "Статусы 4xx и 5xx"),
+        new(RecentFilter.ServerErrors, "5xx", "Только ошибки сервера"),
+        new(RecentFilter.Slow, "Медленные", "Задержка от 300 мс"),
+        new(RecentFilter.Heavy, "Крупные", "Размер ответа от 100 КБ"),
+    ];
+
+    private static readonly RecentSortOption[] RecentSorts =
+    [
+        new(RecentSort.Newest, "Новые", "Сначала новые"),
+        new(RecentSort.Slowest, "Медленные", "Сначала самые медленные"),
+        new(RecentSort.Largest, "Крупные", "Сначала самые крупные"),
+        new(RecentSort.ErrorFirst, "Ошибки вперёд", "Сначала ошибки сервера и клиента"),
+    ];
+
+    private PeriodOption SelectedPeriod => Periods.First(x => x.Key == _periodKey);
+
+    private IReadOnlyList<double> RequestsSeries => _snapshot?.Timeline.Select(b => (double)b.Count).ToList() ?? [];
+    private IReadOnlyList<double> ErrorsSeries => _snapshot?.Timeline.Select(b => (double)b.Errors).ToList() ?? [];
+    private IReadOnlyList<double> LatencySeries => _snapshot?.Timeline.Select(b => b.AvgDurationMs).ToList() ?? [];
+    private IReadOnlyList<double> BytesSeries => _snapshot?.Timeline.Select(b => (double)b.Bytes).ToList() ?? [];
+    private IReadOnlyList<double> ClientsSeries => _snapshot?.Timeline.Select(b => (double)b.UniqueClients).ToList() ?? [];
+
+    private IReadOnlyList<BreakdownItem> SourceItems => _snapshot is null
+        ? []
+        : _breakdownKind switch
+        {
+            BreakdownKind.Hosts => _snapshot.TopHosts,
+            BreakdownKind.Ips => _snapshot.TopIps,
+            BreakdownKind.UserAgents => _snapshot.TopUserAgents,
+            _ => _snapshot.TopPaths,
+        };
+
+    private IReadOnlyList<BreakdownItem> SortedBreakdown
+    {
+        get
+        {
+            var items = SourceItems.ToList();
+            items.Sort(CompareBreakdown);
+            return items.Take(_showAllBreakdown ? 200 : 15).ToList();
+        }
+    }
+
+    private IReadOnlyList<RequestLogEntry> RecentEntries
+    {
+        get
+        {
+            if (_snapshot is null)
+            {
+                return [];
+            }
+
+            IEnumerable<RequestLogEntry> items = _snapshot.Recent;
+            items = _recentFilter switch
+            {
+                RecentFilter.Errors => items.Where(e => e.Status >= 400),
+                RecentFilter.ServerErrors => items.Where(e => e.Status >= 500),
+                RecentFilter.Slow => items.Where(e => e.DurationMs >= 300),
+                RecentFilter.Heavy => items.Where(e => e.Size >= 100 * 1024),
+                _ => items,
+            };
+            items = _recentSort switch
+            {
+                RecentSort.Slowest => items.OrderByDescending(e => e.DurationMs).ThenByDescending(e => e.Timestamp),
+                RecentSort.Largest => items.OrderByDescending(e => e.Size).ThenByDescending(e => e.Timestamp),
+                RecentSort.ErrorFirst => items
+                    .OrderByDescending(e => e.Status >= 500 ? 2 : e.Status >= 400 ? 1 : 0)
+                    .ThenByDescending(e => e.Timestamp),
+                _ => items.OrderByDescending(e => e.Timestamp),
+            };
+            return items.Take(50).ToList();
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -188,11 +630,13 @@ else
         {
             return;
         }
+
         _busy = true;
         try
         {
-            _snapshot = await AccessLog.GetSnapshotAsync();
+            _snapshot = await AccessLog.GetSnapshotAsync(SelectedPeriod.Window);
             _error = null;
+            _lastUpdated = DateTime.Now;
         }
         catch (Exception ex)
         {
@@ -203,6 +647,45 @@ else
             _busy = false;
         }
     }
+
+    private async Task SelectPeriodAsync(PeriodOption period)
+    {
+        _periodKey = period.Key;
+        _showAllBreakdown = false;
+        await LoadAsync();
+    }
+
+    private void SelectInterval(int seconds)
+    {
+        _intervalSeconds = Math.Max(1, seconds);
+        if (_auto)
+        {
+            StartTimer();
+        }
+    }
+
+    private void SelectMetric(TrafficMetric metric) => _metric = metric;
+
+    private void SelectBreakdownKind(BreakdownKind kind)
+    {
+        _breakdownKind = kind;
+        _showAllBreakdown = false;
+    }
+
+    private void SelectSort(SortPreset preset)
+    {
+        _sortPreset = preset;
+        _sortAscending = SortOptions.First(x => x.Preset == preset).DefaultAscending;
+        _showAllBreakdown = false;
+    }
+
+    private void ToggleSortDirection() => _sortAscending = !_sortAscending;
+
+    private void ToggleShowAll() => _showAllBreakdown = !_showAllBreakdown;
+
+    private void SelectRecentFilter(RecentFilter filter) => _recentFilter = filter;
+
+    private void SelectRecentSort(RecentSort sort) => _recentSort = sort;
 
     private void ToggleAuto(ChangeEventArgs e)
     {
@@ -221,12 +704,177 @@ else
     private void StartTimer()
     {
         _timer?.Dispose();
+        if (!_auto)
+        {
+            _timer = null;
+            return;
+        }
+
+        var interval = TimeSpan.FromSeconds(Math.Max(1, _intervalSeconds));
         _timer = new Timer(_ => _ = InvokeAsync(async () =>
         {
+            if (!_auto)
+            {
+                return;
+            }
             await LoadAsync();
             StateHasChanged();
-        }), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        }), null, interval, interval);
     }
+
+    private int CompareBreakdown(BreakdownItem a, BreakdownItem b)
+    {
+        var comparison = _sortPreset switch
+        {
+            SortPreset.Popular => CompareValues(a.Count, b.Count),
+            SortPreset.Heavy => CompareValues(a.Bytes, b.Bytes),
+            SortPreset.Slow => CompareValues(a.AvgDurationMs, b.AvgDurationMs),
+            SortPreset.Tail => CompareValues(a.P95DurationMs, b.P95DurationMs),
+            SortPreset.Errors => CompareErrorRate(a, b),
+            SortPreset.TimeSink => CompareValues(a.TotalDurationMs, b.TotalDurationMs),
+            SortPreset.Noisy => CompareValues(a.UniqueClients, b.UniqueClients),
+            SortPreset.HeavyRequest => CompareValues(a.BytesPerRequest, b.BytesPerRequest),
+            SortPreset.Jittery => CompareValues(a.JitterMs, b.JitterMs),
+            SortPreset.Rare => CompareValues(a.Count, b.Count),
+            _ => CompareValues(a.Count, b.Count),
+        };
+        if (comparison == 0)
+        {
+            comparison = CompareValues(a.Count, b.Count);
+        }
+        if (comparison == 0)
+        {
+            comparison = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+        }
+        return comparison;
+    }
+
+    private int CompareValues(double a, double b)
+    {
+        var comparison = a.CompareTo(b);
+        return _sortAscending ? comparison : -comparison;
+    }
+
+    private int CompareErrorRate(BreakdownItem a, BreakdownItem b)
+    {
+        var comparison = a.ErrorRate.CompareTo(b.ErrorRate);
+        if (comparison == 0)
+        {
+            comparison = a.ErrorCount.CompareTo(b.ErrorCount);
+        }
+        return _sortAscending ? comparison : -comparison;
+    }
+
+    private static string MetricDescription(TrafficMetric metric) => metric switch
+    {
+        TrafficMetric.Errors => "Количество ответов 4xx и 5xx по интервалам.",
+        TrafficMetric.Latency => "Средняя длительность запроса в каждом интервале.",
+        TrafficMetric.Bytes => "Объём отданных клиентам байт по интервалам.",
+        _ => "Количество запросов по интервалам выбранного периода.",
+    };
+
+    private static string MetricAxisLabel(TrafficMetric metric) => metric switch
+    {
+        TrafficMetric.Errors => "ошибки за интервал",
+        TrafficMetric.Latency => "средняя задержка",
+        TrafficMetric.Bytes => "объём трафика",
+        _ => "запросы за интервал",
+    };
+
+    private static string SeriesColor(TrafficMetric metric) => metric switch
+    {
+        TrafficMetric.Errors => "#f85149",
+        TrafficMetric.Latency => "#d29922",
+        TrafficMetric.Bytes => "#2dd4bf",
+        _ => "#4da3ff",
+    };
+
+    private static string BreakdownNameLabel(BreakdownKind kind) => kind switch
+    {
+        BreakdownKind.Hosts => "Домен",
+        BreakdownKind.Ips => "IP-клиент",
+        BreakdownKind.UserAgents => "User-Agent",
+        _ => "Хост и путь",
+    };
+
+    private string DonutStyle(TrafficSnapshot s)
+    {
+        if (s.TotalRequests <= 0)
+        {
+            return "background: conic-gradient(#2d3945 0% 100%);";
+        }
+
+        var parts = new List<string>();
+        var cursor = 0.0;
+        void Add(int count, string color)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+            var next = cursor + 100.0 * count / s.TotalRequests;
+            parts.Add($"{color} {Inv(cursor)}% {Inv(next)}%");
+            cursor = next;
+        }
+
+        Add(s.Count2xx, "#3fb950");
+        Add(s.Count3xx, "#4da3ff");
+        Add(s.Count4xx, "#d29922");
+        Add(s.Count5xx, "#f85149");
+        Add(s.CountOther, "#8b98a5");
+        return "background: conic-gradient(" + string.Join(", ", parts) + ");";
+    }
+
+    private static double ShareOf(int count, int total) => total > 0 ? 100.0 * count / total : 0;
+
+    private static string Inv(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string BarWidth(double value, double max) =>
+        max > 0 ? Math.Clamp(100.0 * value / max, 0, 100).ToString("0.#", CultureInfo.InvariantCulture) + "%" : "0%";
+
+    private static string HistHeight(int count, int max) =>
+        count <= 0 || max <= 0
+            ? "0%"
+            : Math.Max(2.0, 100.0 * count / max).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private static string ShareWidth(double share) =>
+        Math.Clamp(share, 0, 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private static string TrendArrow(double? value) => value is null ? "" : value > 0.05 ? "▲" : value < -0.05 ? "▼" : "•";
+
+    private static string TrendCss(double? value, bool higherIsBetter, bool neutral = false)
+    {
+        if (value is null || Math.Abs(value.Value) < 0.05)
+        {
+            return "trend flat";
+        }
+        if (neutral)
+        {
+            return "trend neutral";
+        }
+        return value > 0 == higherIsBetter ? "trend up" : "trend down";
+    }
+
+    private static string TrendText(double? value, bool absolutePp = false)
+    {
+        if (value is null)
+        {
+            return "нет базы";
+        }
+
+        var sign = value > 0.05 ? "+" : value < -0.05 ? "−" : "";
+        var number = Math.Abs(value.Value).ToString("0.0", CultureInfo.InvariantCulture);
+        return absolutePp ? $"{sign}{number} п.п." : $"{sign}{number}%";
+    }
+
+    private static string LatencyClass(double milliseconds) => milliseconds switch
+    {
+        >= 1000 => "lat bad",
+        >= 250 => "lat warn",
+        _ => "lat good",
+    };
+
+    private static string ErrorBadgeClass(double errorRate) => errorRate >= 10 ? "error" : "warn";
 
     private static string StatusClass(int status) => status switch
     {
@@ -234,16 +882,21 @@ else
         >= 400 => "warn",
         >= 300 => "info",
         >= 200 => "ok",
-        _ => "info"
-    };
-
-    private static string FormatBytes(long bytes) => bytes switch
-    {
-        >= 1024 * 1024 * 1024 => $"{bytes / (1024.0 * 1024 * 1024):0.00} ГБ",
-        >= 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.0} МБ",
-        >= 1024 => $"{bytes / 1024.0:0.0} КБ",
-        _ => $"{bytes} Б"
+        _ => "info",
     };
 
     public void Dispose() => _timer?.Dispose();
+
+    private enum BreakdownKind { Paths, Hosts, Ips, UserAgents }
+    private enum SortPreset { Popular, Heavy, Slow, Tail, Errors, TimeSink, Noisy, HeavyRequest, Jittery, Rare }
+    private enum RecentFilter { All, Errors, ServerErrors, Slow, Heavy }
+    private enum RecentSort { Newest, Slowest, Largest, ErrorFirst }
+
+    private sealed record PeriodOption(string Key, string Label, TimeSpan? Window);
+    private sealed record IntervalOption(int Seconds, string Label);
+    private sealed record MetricOption(TrafficMetric Metric, string Label);
+    private sealed record KindOption(BreakdownKind Kind, string Label);
+    private sealed record SortOption(SortPreset Preset, string Label, string Description, bool DefaultAscending);
+    private sealed record RecentFilterOption(RecentFilter Filter, string Label, string Description);
+    private sealed record RecentSortOption(RecentSort Sort, string Label, string Description);
 }

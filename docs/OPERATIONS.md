@@ -67,8 +67,11 @@ Compose пересоздаст изменённые контейнеры; том
 
 ### Обновление образов
 
+Шлюз с модулем `rate-limit` собирается локально из `Dockerfile`, UI можно
+обновлять из GHCR:
+
 ```sh
-docker compose --env-file .env pull gateway
+docker compose --env-file .env --profile ui build gateway
 docker compose --env-file .env --profile ui pull ui
 docker compose --env-file .env --profile ui up -d --wait gateway ui
 ```
@@ -115,15 +118,24 @@ curl -I https://REDIRECT_HOST/
 ## Access-логи и статистика
 
 - JSON access-логи пишутся в том `caddy-gateway-logs` (`/var/log/caddy/access.log`)
-  с ротацией 10 МБ × 5 и хранением 72 часа.
-- Посмотреть лог:
+  с ротацией по 10 МБ, сжатием ротаций в `access-*.log.gz` и хранением до 200
+  файлов / 30 дней (`roll_keep 200`, `roll_keep_for 720h`).
+- Посмотреть текущий или архивный лог:
 
   ```sh
   docker run --rm -v caddy-gateway-logs:/logs caddy:2.10-alpine tail -n 50 /logs/access.log
+  docker run --rm -v caddy-gateway-logs:/logs caddy:2.10-alpine sh -c 'zcat /logs/access-*.log.gz | tail -n 50'
   ```
 
-- Статистика в UI строится по последним ~2 МБ access-лога (последние запросы,
-  коды ответов, задержки, топ доменов и путей).
+- Статистика в UI читает текущий `access.log` и при выборе периодов `6 ч`,
+  `24 ч`, `72 ч` и `Всё` подключает ротированные архивы. Разобранные архивы
+  кэшируются; лимит выборки — 500 000 записей (при превышении показывается
+  пометка «выборка ограничена»). Строятся графики, коды ответов, перцентили и
+  гистограмма задержек, методы/протоколы, разрезы с сортировками и поток
+  последних запросов. Обновление — в реальном времени с шагом 1/2/5/10 с; можно
+  поставить паузу.
+- Upstreams и Обзор также обновляются автоматически; страница Upstreams хранит
+  краткую историю активных запросов, памяти и горутин для спарклайнов.
 - Метрики Prometheus: `docker exec caddy-gateway wget -qO- http://127.0.0.1:2019/metrics`.
 
 Диагностика:

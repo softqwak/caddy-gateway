@@ -29,30 +29,102 @@
     log {
         output file /var/log/caddy/access.log {
             roll_size 10mb
-            roll_keep 5
-            roll_keep_for 72h
+            # Ротации сжимаются в .gz и читаются панелью; храним до 30 дней / 200 файлов.
+            roll_keep 200
+            roll_keep_for 720h
         }
         format json
     }
 }
 
-(public) {
-    @allowed {
-        host {$SITE_HOST}
-        method GET HEAD
-        path /
+# Отсечка сканеров, ботов и служебных файлов до попадания в upstream.
+# Матчеры применяются в начале route/handle, чтобы не отдавать SPA-fallback 200
+# на /.git/*, /.env*, *.php, wp-admin, phpinfo и другие типовые пробы.
+(shield) {
+    @scanner_paths {
+        path_regexp (?i)(?:^|/)\.|(?:^|/)(?:wp-admin|wp-content|wp-includes|wp-login\.php|wp-config\.php|xmlrpc\.php|phpinfo(?:\.php)?|phpmyadmin|pma|myadmin|adminer|cpanel|webmail|actuator|server-status|server-info|cgi-bin|_ignition|_profiler|telescope|horizon|vendor/phpunit)(?:/|$)|\.(?:php\d?|phtml|asp|aspx|jsp|cgi|pl|py|rb|sh|bash|env|ini|bak|old|orig|save|swp|swo|tmp|sql|sqlite|db|log|conf|config|git|svn|hg|zip|tar|gz|rar|7z|map|pem|key|crt|p12|pfx)$
     }
-    handle @allowed {
-        reverse_proxy {$API_UPSTREAM} {
-            header_up Host {$SITE_HOST}
-            header_up -Forwarded
-            header_up -X-Forwarded-For
-            header_up -X-Forwarded-Host
-            header_up -X-Forwarded-Proto
+    @scanner_ua {
+        header_regexp User-Agent (?i)(?:nikto|sqlmap|nmap|masscan|zgrab|nuclei|wpscan|dirbuster|gobuster|feroxbuster|ffuf|acunetix|nessus|openvas|whatweb|semrush|ahrefsbot|mj12bot|dotbot|petalbot|bytespider)
+    }
+    @bad_method {
+        not method GET HEAD POST PUT PATCH DELETE OPTIONS
+    }
+    respond @scanner_paths 404
+    respond @scanner_ua 403
+    respond @bad_method 405
+}
+
+# Ограничение частоты запросов. Подключается после shield, чтобы отсечённые
+# сканеры не расходовали общий лимит. Порог подобран с запасом для обычной
+# работы браузера и агентов; вход дополнительно ограничен от перебора.
+# Значения можно переопределить в .env.
+(rate_limits) {
+    rate_limit {
+        zone burst {
+            key {remote_host}
+            events {$RATE_LIMIT_BURST_EVENTS:120}
+            window {$RATE_LIMIT_BURST_WINDOW:10s}
+            ipv6_prefix 64
+        }
+        zone per_minute {
+            key {remote_host}
+            events {$RATE_LIMIT_EVENTS:300}
+            window {$RATE_LIMIT_WINDOW:1m}
+            ipv6_prefix 64
+        }
+        zone login {
+            match {
+                path /auth/start /api/geocontext/viewer/session /api/v1/session/login /api/auth/login
+            }
+            key {remote_host}
+            events {$RATE_LIMIT_LOGIN_EVENTS:20}
+            window {$RATE_LIMIT_LOGIN_WINDOW:1m}
+            ipv6_prefix 64
         }
     }
-    handle {
-        respond 404
+}
+
+(public) {
+    route {
+        import shield
+        import rate_limits
+        @allowed {
+            host {$SITE_HOST}
+            method GET HEAD
+            path /
+        }
+        handle @allowed {
+            reverse_proxy {$API_UPSTREAM} {
+                header_up Host {$SITE_HOST}
+                header_up -Forwarded
+                header_up -X-Forwarded-For
+                header_up -X-Forwarded-Host
+                header_up -X-Forwarded-Proto
+            }
+        }
+        @docs_redirect {
+            host {$SITE_HOST}
+            path /docs
+        }
+        redir @docs_redirect /docs/ 308
+        @docs {
+            host {$SITE_HOST}
+            method GET HEAD
+            path /docs/*
+        }
+        handle @docs {
+            uri strip_prefix /docs
+            reverse_proxy {$DOCS_UPSTREAM:geocontext-prod-docs:8080} {
+                header_up -Forwarded
+                header_up -X-Forwarded-For
+                header_up -X-Forwarded-Host
+                header_up X-Forwarded-Proto https
+            }
+        }
+        handle {
+            respond 404
+        }
     }
 }
 
@@ -90,6 +162,8 @@
 
 (cabinet) {
     route {
+        import shield
+        import rate_limits
         @wrongHost {
             not host {$APP_HOST}
         }
@@ -211,9 +285,13 @@ https://{$APP_HOST} {
             disable_http_challenge
         }
     }
-    encode zstd gzip
-    reverse_proxy {$HUB_UPSTREAM} {
-        header_up X-Forwarded-Proto https
+    route {
+        import shield
+        import rate_limits
+        encode zstd gzip
+        reverse_proxy {$HUB_UPSTREAM} {
+            header_up X-Forwarded-Proto https
+        }
     }
     import access_log
 }
@@ -228,14 +306,18 @@ https://{$APP_HOST} {
             disable_http_challenge
         }
     }
-    @www host www.{$HUB_HOST}
-    handle @www {
-        redir https://{$HUB_HOST}{uri} permanent
-    }
-    handle {
-        encode zstd gzip
-        reverse_proxy {$HUB_UPSTREAM} {
-            header_up X-Forwarded-Proto https
+    route {
+        import shield
+        import rate_limits
+        @www host www.{$HUB_HOST}
+        handle @www {
+            redir https://{$HUB_HOST}{uri} permanent
+        }
+        handle {
+            encode zstd gzip
+            reverse_proxy {$HUB_UPSTREAM} {
+                header_up X-Forwarded-Proto https
+            }
         }
     }
     import access_log
@@ -250,7 +332,11 @@ https://{$APP_HOST} {
             disable_http_challenge
         }
     }
-    redir https://{$HUB_HOST}{uri} permanent
+    route {
+        import shield
+        import rate_limits
+        redir https://{$HUB_HOST}{uri} permanent
+    }
     import access_log
 }
 
@@ -262,12 +348,16 @@ https://{$APP_HOST} {
             disable_http_challenge
         }
     }
-    @www host www.{$REDIRECT_HOST}
-    handle @www {
-        redir https://{$HUB_HOST}{uri} permanent
-    }
-    handle {
-        redir https://{http.request.host.labels.2}.{$HUB_HOST}{uri} permanent
+    route {
+        import shield
+        import rate_limits
+        @www host www.{$REDIRECT_HOST}
+        handle @www {
+            redir https://{$HUB_HOST}{uri} permanent
+        }
+        handle {
+            redir https://{http.request.host.labels.2}.{$HUB_HOST}{uri} permanent
+        }
     }
     import access_log
 }

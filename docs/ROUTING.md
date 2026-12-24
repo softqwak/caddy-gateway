@@ -8,6 +8,8 @@
 | Хост | Условие | Действие | Upstream | Лимит тела | Таймауты |
 |---|---|---|---|---|---|
 | `SITE_HOST` | `GET`/`HEAD` и путь `/` | reverse proxy | `API_UPSTREAM` | по умолчанию | по умолчанию |
+| `SITE_HOST` | `GET`/`HEAD` и путь `/docs/*` | reverse proxy, `strip_prefix /docs` | `DOCS_UPSTREAM` | по умолчанию | по умолчанию |
+| `SITE_HOST` | путь `/docs` | `308` → `/docs/` | — | — | — |
 | `SITE_HOST` | любой другой запрос | `404` | — | — | — |
 | `APP_HOST` | `/api/documents`, `/api/documents/*` | reverse proxy | `API_UPSTREAM` | 26 MB | 60s |
 | `APP_HOST` | `/api/v1/materials`, `/api/v1/materials/*` | reverse proxy | `API_UPSTREAM` | 26 MB | 60s |

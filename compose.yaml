@@ -13,7 +13,10 @@ services:
     container_name: caddy-gateway
     logging: *logs
     restart: unless-stopped
-    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    image: ${CADDY_IMAGE:-caddy-gateway:ratelimit}
+    build:
+      context: .
+      dockerfile: Dockerfile
     environment:
       SITE_HOST: ${SITE_HOST:?set SITE_HOST in .env}
       APP_HOST: ${APP_HOST:?set APP_HOST in .env}
@@ -22,8 +25,15 @@ services:
       REDIRECT_HOST: ${REDIRECT_HOST:?set REDIRECT_HOST in .env}
       API_UPSTREAM: ${API_UPSTREAM:?set API_UPSTREAM in .env}
       FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:?set FRONTEND_UPSTREAM in .env}
+      DOCS_UPSTREAM: ${DOCS_UPSTREAM:-geocontext-prod-docs:8080}
       HUB_UPSTREAM: ${HUB_UPSTREAM:?set HUB_UPSTREAM in .env}
       HUB_ASK_URL: ${HUB_ASK_URL:?set HUB_ASK_URL in .env}
+      RATE_LIMIT_BURST_EVENTS: ${RATE_LIMIT_BURST_EVENTS:-120}
+      RATE_LIMIT_BURST_WINDOW: ${RATE_LIMIT_BURST_WINDOW:-10s}
+      RATE_LIMIT_EVENTS: ${RATE_LIMIT_EVENTS:-300}
+      RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-1m}
+      RATE_LIMIT_LOGIN_EVENTS: ${RATE_LIMIT_LOGIN_EVENTS:-20}
+      RATE_LIMIT_LOGIN_WINDOW: ${RATE_LIMIT_LOGIN_WINDOW:-1m}
     ports:
       - "${BIND_IP:?set BIND_IP in .env}:80:80"
       - "${BIND_IP:?set BIND_IP in .env}:443:443"

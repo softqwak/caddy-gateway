@@ -4,9 +4,10 @@
 
 `caddy-gateway` — публичный HTTPS-вход для сервисов, запущенных в Docker:
 
-- контейнер `caddy-gateway` (образ `caddy:2.10-alpine`) слушает `BIND_IP:80/443`,
-  терминирует TLS и проксирует запросы по `Host` и пути во внешнюю сеть
-  `EDGE_NETWORK`;
+- контейнер `caddy-gateway` (образ собирается из `Dockerfile`: Caddy 2.10.2 с
+  модулем `caddy-ratelimit`) слушает `BIND_IP:80/443`, терминирует TLS,
+  ограничивает частоту запросов и проксирует запросы по `Host` и пути во
+  внешнюю сеть `EDGE_NETWORK`;
 - опциональный контейнер `caddy-gateway-ui` (Blazor Server, .NET 10) управляет
   шлюзом через admin API Caddy и доступен только через `UI_BIND_IP`.
 
@@ -20,6 +21,7 @@
 | `caddy-gateway-ui` | веб-панель (профиль `ui`) | `UI_BIND_IP:UI_PORT` (по умолчанию `127.0.0.1:8088`) → `:8080` |
 | API-upstream | сайт и API приложения | `API_UPSTREAM` в `EDGE_NETWORK` |
 | Frontend-upstream | статика приложения | `FRONTEND_UPSTREAM` в `EDGE_NETWORK` |
+| Docs-upstream | статический сайт документации (`/docs/*`) | `DOCS_UPSTREAM` в `EDGE_NETWORK` |
 | Хаб | домен и поддомены, on-demand проверка | `HUB_UPSTREAM` в `EDGE_NETWORK` |
 
 ## Сети и тома
@@ -48,8 +50,13 @@
 | `REDIRECT_HOST` | домен-редирект и `*.REDIRECT_HOST` |
 | `API_UPSTREAM` | reverse proxy сайта и API приложения |
 | `FRONTEND_UPSTREAM` | reverse proxy статики приложения |
+| `DOCS_UPSTREAM` | reverse proxy статики документации (`/docs/*`) |
 | `HUB_UPSTREAM` | reverse proxy хаба и поддоменов |
 | `HUB_ASK_URL` | проверка домена для `on_demand_tls` |
+| `CADDY_IMAGE` | имя образа шлюза (по умолчанию `caddy-gateway:ratelimit`) |
+| `RATE_LIMIT_BURST_EVENTS`, `RATE_LIMIT_BURST_WINDOW` | лимит всплеска с одного IP |
+| `RATE_LIMIT_EVENTS`, `RATE_LIMIT_WINDOW` | минутный лимит с одного IP |
+| `RATE_LIMIT_LOGIN_EVENTS`, `RATE_LIMIT_LOGIN_WINDOW` | лимит запросов входа |
 | `EDGE_NETWORK` | имя внешней сети |
 | `UI_BIND_IP`, `UI_PORT` | публикация UI |
 | `UI_USERNAME`, `UI_PASSWORD` | вход в UI |
@@ -78,13 +85,22 @@
   на admin API по `GET /metrics` (запросы admin API, статус последнего reload,
   здоровье upstream, память и горутины Go).
 - Каждый сайт пишет JSON access-лог в `/var/log/caddy/access.log` (том
-  `caddy-gateway-logs`) с ротацией `roll_size 10mb`, `roll_keep 5`,
-  `roll_keep_for 72h`.
-- UI читает последние ~2 МБ access-лога и считает статистику: количество
-  запросов, коды ответов, среднюю длительность, объём, топ доменов/путей,
-  распределение по минутам.
+  `caddy-gateway-logs`) с ротацией `roll_size 10mb`, `roll_keep 200`,
+  `roll_keep_for 720h` (30 дней). Ротированные файлы сжимаются Caddy в
+  `access-*.log.gz`.
+- UI читает текущий `access.log` инкрементально по мере роста и при выборе
+  длительных периодов подключает сжатые архивы. Разобранные архивы кэшируются
+  в памяти по размеру/времени файла; для защиты от чрезмерного объёма действуют
+  лимиты `500 000` записей и `200` архивов, при превышении выборка помечается
+  как ограниченная. По загруженным записям считаются KPI с трендами, временные
+  ряды запросов/ошибок/задержки/трафика, коды ответов, перцентили и
+  распределение задержек, методы/протоколы, разрезы по путям, доменам, IP и
+  User-Agent с сортировками по нагрузке, задержке, ошибкам, уникальным
+  клиентам и разбросу.
 - UI запрашивает `GET /reverse_proxy/upstreams` для состояния upstream и
-  `GET /metrics` для метрик Caddy.
+  `GET /metrics` для метрик Caddy; **Обзор**, **Статистика** и **Upstreams**
+  обновляются автоматически в реальном времени (`1/2/5/10 с`) с возможностью
+  паузы.
 
 ## Admin API и веб-интерфейс
 

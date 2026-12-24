@@ -1,121 +1,366 @@
 @page "/upstreams"
 @attribute [Authorize]
+@implements IDisposable
+@using System.Globalization
 @inject GatewayService Gateway
 
-<h1>Upstreams</h1>
-<p class="muted">Состояние upstream-серверов по данным admin API Caddy (<code>/reverse_proxy/upstreams</code> и <code>/metrics</code>).</p>
-
-<div class="actions">
-    <button @onclick="LoadAsync" disabled="@_busy">@(_busy ? "Загрузка…" : "Обновить")</button>
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Admin API Caddy · live</div>
+        <h1>Upstreams</h1>
+        <p class="muted">Состояние upstream-серверов по данным admin API Caddy (<code>/reverse_proxy/upstreams</code> и <code>/metrics</code>). Данные обновляются в реальном времени.</p>
+    </div>
+    <div class="live-toolbar">
+        <div class="live-status @(_auto ? "on" : null)">
+            <span class="live-dot"></span>
+            @(_auto ? $"LIVE · каждые {_intervalSeconds} с" : "Пауза")
+        </div>
+        <button @onclick="() => LoadAsync()" disabled="@_busy">@(_busy ? "Загрузка…" : "Обновить")</button>
+    </div>
 </div>
 
-@if (_loading)
+<div class="control-bar card">
+    <div class="control-group">
+        <span class="control-label">Обновление</span>
+        <div class="segmented compact">
+            @foreach (var interval in Intervals)
+            {
+                <button class="@(_intervalSeconds == interval.Seconds ? "active" : null)" @onclick="() => SelectInterval(interval.Seconds)">@interval.Label</button>
+            }
+        </div>
+        <label class="checkbox">
+            <input type="checkbox" checked="@_auto" @onchange="ToggleAuto" />
+            Авто
+        </label>
+    </div>
+    <div class="control-meta">
+        <span class="muted small">Обновлено: @(_lastUpdated?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—")</span>
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <span class="badge error">@_error</span>
+        }
+    </div>
+</div>
+
+@if (_initialLoading)
 {
-    <p class="muted">Загрузка…</p>
-}
-else if (!_ok)
-{
-    <div class="alert error">@_error</div>
+    <section class="card">
+        <p class="muted">Проверка состояния admin API Caddy…</p>
+    </section>
 }
 else
 {
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-value">@_upstreams.Count</div>
-            <div class="stat-label">Upstream-серверов</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@_upstreams.Sum(x => x.Fails)</div>
-            <div class="stat-label">Ошибок (fails)</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@(_metrics.ConfigReloadSuccessful is true ? "OK" : _metrics.ConfigReloadSuccessful is false ? "Ошибка" : "—")</div>
-            <div class="stat-label">Последний reload конфигурации</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@(_metrics.GoMemAllocBytes is { } bytes ? $"{bytes / (1024.0 * 1024):0.0} МБ" : "—")</div>
-            <div class="stat-label">Память Go (alloc)</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@(_metrics.GoGoroutines?.ToString("0") ?? "—")</div>
-            <div class="stat-label">Горутин</div>
-        </div>
-    </div>
-
-    <table class="card">
-        <thead>
-            <tr>
-                <th>Адрес</th>
-                <th>Здоровье</th>
-                <th>Запросов (активных)</th>
-                <th>Ошибок (fails)</th>
-            </tr>
-        </thead>
-        <tbody>
-            @if (_upstreams.Count == 0)
-            {
-                <tr><td colspan="4" class="muted">Caddy не вернул ни одного upstream.</td></tr>
-            }
-            @foreach (var up in _upstreams)
-            {
-                var state = _metrics.UpstreamHealthy.TryGetValue(up.Address, out var healthy)
-                    ? (healthy ? "healthy" : "unhealthy")
-                    : "нет данных";
-                <tr>
-                    <td><code>@up.Address</code></td>
-                    <td>
-                        <span class="badge @(state == "healthy" ? "ok" : state == "unhealthy" ? "error" : "info")">@state</span>
-                    </td>
-                    <td>@up.NumRequests</td>
-                    <td>@up.Fails</td>
-                </tr>
-            }
-        </tbody>
-    </table>
-
-    @if (_metrics.ConfigReloadTimeUtc is { } reloadTime)
+    @if (!string.IsNullOrEmpty(_error))
     {
-        <p class="muted">Последний успешный reload: @reloadTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss").</p>
+        <div class="alert error">@_error</div>
+    }
+
+    @if (_ok || _upstreams.Count > 0)
+    {
+        var activeTotal = _upstreams.Sum(x => x.NumRequests);
+        var failsTotal = _upstreams.Sum(x => x.Fails);
+        var healthyCount = _upstreams.Count(IsHealthy);
+        <div class="kpi-grid auto">
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Upstream-серверы</span>
+                    <span class="trend @(healthyCount == _upstreams.Count ? "up" : "down")">@healthyCount / @_upstreams.Count healthy</span>
+                </div>
+                <div class="kpi-value">@_upstreams.Count</div>
+                <div class="kpi-sub">в конфигурации обратного прокси</div>
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Активные запросы</span>
+                    <span class="trend neutral">live</span>
+                </div>
+                <div class="kpi-value">@DisplayFormat.Count(activeTotal)</div>
+                <div class="kpi-sub">суммарно по всем upstream прямо сейчас</div>
+                <Sparkline Values="_totalActiveHistory" Color="#4da3ff" />
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Ошибки (fails)</span>
+                    <span class="trend @(failsTotal > 0 ? "down" : "up")">@(failsTotal > 0 ? "есть ошибки" : "без ошибок")</span>
+                </div>
+                <div class="kpi-value">@DisplayFormat.Count(failsTotal)</div>
+                <div class="kpi-sub">суммарно с момента запуска Caddy</div>
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Память Go (alloc)</span>
+                    <span class="trend flat">heap</span>
+                </div>
+                <div class="kpi-value">@(_metrics.GoMemAllocBytes is { } bytes ? DisplayFormat.Bytes(bytes) : "—")</div>
+                <div class="kpi-sub">аллоцированная память процесса Caddy</div>
+                <Sparkline Values="_memoryHistory" Color="#2dd4bf" />
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Горутин</span>
+                    <span class="trend flat">Go runtime</span>
+                </div>
+                <div class="kpi-value">@(_metrics.GoGoroutines?.ToString("0", CultureInfo.InvariantCulture) ?? "—")</div>
+                <div class="kpi-sub">активные горутины Caddy</div>
+                <Sparkline Values="_goroutineHistory" Color="#a78bfa" />
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Reload конфигурации</span>
+                    <span class="trend @(_metrics.ConfigReloadSuccessful is true ? "up" : _metrics.ConfigReloadSuccessful is false ? "down" : "flat")">
+                        @(_metrics.ConfigReloadSuccessful is true ? "OK" : _metrics.ConfigReloadSuccessful is false ? "Ошибка" : "нет данных")
+                    </span>
+                </div>
+                <div class="kpi-value">@(_metrics.ConfigReloadTimeUtc is { } reload ? reload.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "—")</div>
+                <div class="kpi-sub">@(_metrics.ConfigReloadTimeUtc is { } reloadDate ? reloadDate.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) : "последний успешный reload")</div>
+            </article>
+        </div>
+
+        <section class="card">
+            <div class="card-head">
+                <div>
+                    <h2>Живое состояние upstream</h2>
+                    <p class="muted small">Активные запросы, здоровье и накопленные ошибки по каждому адресу.</p>
+                </div>
+            </div>
+            <div class="table-scroll">
+                <table class="data-table upstream-table">
+                    <thead>
+                        <tr>
+                            <th>Адрес</th>
+                            <th>Здоровье</th>
+                            <th>Активные запросы</th>
+                            <th>Ошибок (fails)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (_upstreams.Count == 0)
+                        {
+                            <tr><td colspan="4" class="muted">Caddy не вернул ни одного upstream.</td></tr>
+                        }
+                        @foreach (var up in _upstreams)
+                        {
+                            var state = UpstreamState(up);
+                            <tr>
+                                <td><code>@up.Address</code></td>
+                                <td>
+                                    <span class="badge @(state == "healthy" ? "ok" : state == "unhealthy" ? "error" : "info")">@state</span>
+                                </td>
+                                <td>
+                                    <div class="live-metric">
+                                        <div class="live-metric-value">@DisplayFormat.Count(up.NumRequests)</div>
+                                        <div class="live-spark">
+                                            <Sparkline Values="HistoryFor(up.Address)" Color="#4da3ff" />
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="@(up.Fails > 0 ? "text-error" : "muted")">@DisplayFormat.Count(up.Fails)</span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="card">
+            <p class="muted">Нет данных об upstream. Проверьте доступность admin API Caddy.</p>
+        </section>
     }
 }
 
 @code {
-    private bool _loading = true;
+    private bool _initialLoading = true;
     private bool _busy;
+    private bool _auto = true;
+    private int _intervalSeconds = 1;
     private bool _ok;
     private string _error = "";
+    private DateTime? _lastUpdated;
+    private Timer? _timer;
     private List<UpstreamStatus> _upstreams = [];
     private PrometheusMetrics _metrics = new();
+    private readonly Dictionary<string, List<double>> _requestHistory = new(StringComparer.Ordinal);
+    private readonly List<double> _totalActiveHistory = [];
+    private readonly List<double> _memoryHistory = [];
+    private readonly List<double> _goroutineHistory = [];
+
+    private static readonly IntervalOption[] Intervals =
+    [
+        new(1, "1 с"),
+        new(2, "2 с"),
+        new(5, "5 с"),
+        new(10, "10 с"),
+    ];
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadAsync();
+        await LoadAsync(initial: true);
+        if (_auto)
+        {
+            StartTimer();
+        }
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool initial = false)
     {
-        _loading = true;
+        if (_busy)
+        {
+            return;
+        }
+
         _busy = true;
+        if (initial)
+        {
+            _initialLoading = true;
+        }
+
         try
         {
-            var (upOk, upstreams, upError) = await Gateway.GetUpstreamsAsync();
-            var (metricOk, metrics, metricError) = await Gateway.GetMetricsAsync();
-            _ok = upOk;
-            _error = upOk ? "" : upError;
-            _upstreams = upstreams;
-            if (metricOk)
+            var upstreamsTask = Gateway.GetUpstreamsAsync();
+            var metricsTask = Gateway.GetMetricsAsync();
+            var upstreamResult = await upstreamsTask;
+            var metricsResult = await metricsTask;
+
+            _ok = upstreamResult.Ok;
+            _error = upstreamResult.Ok ? "" : upstreamResult.Error;
+            if (upstreamResult.Ok)
             {
-                _metrics = metrics;
+                _upstreams = upstreamResult.Upstreams;
+                RecordUpstreamHistory(_upstreams);
             }
-            else if (upOk)
+
+            if (metricsResult.Ok)
             {
-                _error = metricError;
+                _metrics = metricsResult.Metrics;
+                RecordMetricsHistory(_metrics);
             }
+            else if (upstreamResult.Ok)
+            {
+                _error = metricsResult.Error;
+            }
+
+            _lastUpdated = DateTime.Now;
         }
         finally
         {
-            _loading = false;
             _busy = false;
+            if (initial)
+            {
+                _initialLoading = false;
+            }
         }
     }
+
+    private void RecordUpstreamHistory(List<UpstreamStatus> upstreams)
+    {
+        var addresses = upstreams.Select(x => x.Address).ToHashSet(StringComparer.Ordinal);
+        foreach (var stale in _requestHistory.Keys.Where(key => !addresses.Contains(key)).ToList())
+        {
+            _requestHistory.Remove(stale);
+        }
+
+        foreach (var upstream in upstreams)
+        {
+            if (!_requestHistory.TryGetValue(upstream.Address, out var history))
+            {
+                history = [];
+                _requestHistory[upstream.Address] = history;
+            }
+            history.Add(upstream.NumRequests);
+            if (history.Count > 60)
+            {
+                history.RemoveAt(0);
+            }
+        }
+
+        _totalActiveHistory.Add(upstreams.Sum(x => x.NumRequests));
+        if (_totalActiveHistory.Count > 60)
+        {
+            _totalActiveHistory.RemoveAt(0);
+        }
+    }
+
+    private void RecordMetricsHistory(PrometheusMetrics metrics)
+    {
+        if (metrics.GoMemAllocBytes is { } bytes)
+        {
+            _memoryHistory.Add(bytes / (1024.0 * 1024));
+            if (_memoryHistory.Count > 60)
+            {
+                _memoryHistory.RemoveAt(0);
+            }
+        }
+
+        if (metrics.GoGoroutines is { } goroutines)
+        {
+            _goroutineHistory.Add(goroutines);
+            if (_goroutineHistory.Count > 60)
+            {
+                _goroutineHistory.RemoveAt(0);
+            }
+        }
+    }
+
+    private IReadOnlyList<double> HistoryFor(string address) =>
+        _requestHistory.TryGetValue(address, out var history) ? history : [];
+
+    private bool IsHealthy(UpstreamStatus upstream) =>
+        _metrics.UpstreamHealthy.TryGetValue(upstream.Address, out var healthy) && healthy;
+
+    private string UpstreamState(UpstreamStatus upstream) =>
+        _metrics.UpstreamHealthy.TryGetValue(upstream.Address, out var healthy)
+            ? healthy ? "healthy" : "unhealthy"
+            : "нет данных";
+
+    private void SelectInterval(int seconds)
+    {
+        _intervalSeconds = Math.Max(1, seconds);
+        if (_auto)
+        {
+            StartTimer();
+        }
+    }
+
+    private void ToggleAuto(ChangeEventArgs e)
+    {
+        _auto = e.Value is true;
+        if (_auto)
+        {
+            StartTimer();
+        }
+        else
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
+    }
+
+    private void StartTimer()
+    {
+        _timer?.Dispose();
+        if (!_auto)
+        {
+            _timer = null;
+            return;
+        }
+
+        var interval = TimeSpan.FromSeconds(Math.Max(1, _intervalSeconds));
+        _timer = new Timer(_ => _ = InvokeAsync(async () =>
+        {
+            if (!_auto)
+            {
+                return;
+            }
+            await LoadAsync();
+            StateHasChanged();
+        }), null, interval, interval);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+
+    private sealed record IntervalOption(int Seconds, string Label);
 }

@@ -1,0 +1,76 @@
+@using System.Globalization
+@using System.Text
+
+<svg class="sparkline" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
+    @if (PathData.Length > 0)
+    {
+        @if (AreaData.Length > 0)
+        {
+            <path d="@AreaData" fill="@Color" fill-opacity="0.16" />
+        }
+        <path d="@PathData" fill="none" stroke="@Color" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<double> Values { get; set; } = [];
+
+    [Parameter]
+    public string Color { get; set; } = "#4da3ff";
+
+    private string PathData { get; set; } = "";
+    private string AreaData { get; set; } = "";
+
+    protected override void OnParametersSet()
+    {
+        BuildPaths();
+    }
+
+    private void BuildPaths()
+    {
+        if (Values.Count == 0)
+        {
+            PathData = "";
+            AreaData = "";
+            return;
+        }
+
+        var count = Values.Count;
+        var min = Values.Min();
+        var max = Values.Max();
+        var range = max - min;
+        var builder = new StringBuilder();
+        var area = new StringBuilder();
+
+        for (var i = 0; i < count; i++)
+        {
+            var x = count == 1 ? 50.0 : 100.0 * i / (count - 1);
+            double y;
+            if (range <= 1e-9)
+            {
+                y = max > 0 ? 16 : 30;
+            }
+            else
+            {
+                y = 4 + (1 - (Values[i] - min) / range) * 25;
+            }
+
+            var command = i == 0 ? "M" : "L";
+            builder.Append(FormattableString.Invariant($"{command}{x:0.##},{y:0.##} "));
+            area.Append(FormattableString.Invariant($"{command}{x:0.##},{y:0.##} "));
+        }
+
+        if (count > 1)
+        {
+            area.Append("L100,32 L0,32 Z");
+        }
+        else
+        {
+            area.Clear();
+        }
+
+        PathData = builder.ToString().Trim();
+        AreaData = area.ToString().Trim();
+    }
+}

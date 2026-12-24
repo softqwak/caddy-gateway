@@ -15,7 +15,7 @@ if ! docker network ls --format '{{.Name}}' | grep -qx "$edge_network"; then
 fi
 
 if [ "${1:-}" = "--ui" ]; then
-  docker compose --env-file .env --profile ui up -d --wait --wait-timeout 180 gateway ui
+  docker compose --env-file .env --profile ui up -d --build --wait --wait-timeout 180 gateway ui
 else
-  docker compose --env-file .env up -d --wait --wait-timeout 180 gateway
+  docker compose --env-file .env up -d --build --wait --wait-timeout 180 gateway
 fi

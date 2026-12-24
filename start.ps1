@@ -24,8 +24,8 @@ if ($networks -notcontains $edgeNetwork) {
 }
 
 if ($Ui) {
-    docker compose --env-file .env --profile ui up -d --wait --wait-timeout 180 gateway ui
+    docker compose --env-file .env --profile ui up -d --build --wait --wait-timeout 180 gateway ui
 } else {
-    docker compose --env-file .env up -d --wait --wait-timeout 180 gateway
+    docker compose --env-file .env up -d --build --wait --wait-timeout 180 gateway
 }
 if ($LASTEXITCODE) { throw 'Check docker compose ps -a' }

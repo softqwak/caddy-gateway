@@ -1,10 +1,43 @@
 @page "/"
 @attribute [Authorize]
+@implements IDisposable
+@using System.Globalization
 @inject GatewayService Gateway
 @inject AccessLogService AccessLog
 @inject UiSettings Settings
 
-<h1>Обзор шлюза</h1>
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Панель Caddy · live</div>
+        <h1>Обзор шлюза</h1>
+    </div>
+    <div class="live-toolbar">
+        <div class="live-status @(_auto ? "on" : null)">
+            <span class="live-dot"></span>
+            @(_auto ? $"LIVE · каждые {_intervalSeconds} с" : "Пауза")
+        </div>
+        <button @onclick="() => RefreshAsync()" disabled="@_busy">@(_busy ? "Загрузка…" : "Обновить")</button>
+    </div>
+</div>
+
+<div class="control-bar card">
+    <div class="control-group">
+        <span class="control-label">Обновление</span>
+        <div class="segmented compact">
+            @foreach (var interval in Intervals)
+            {
+                <button class="@(_intervalSeconds == interval.Seconds ? "active" : null)" @onclick="() => SelectInterval(interval.Seconds)">@interval.Label</button>
+            }
+        </div>
+        <label class="checkbox">
+            <input type="checkbox" checked="@_auto" @onchange="ToggleAuto" />
+            Авто
+        </label>
+    </div>
+    <div class="control-meta">
+        <span class="muted small">Обновлено: @(_lastUpdated?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—")</span>
+    </div>
+</div>
 
 @if (_loading)
 {
@@ -23,23 +56,23 @@ else
 {
     <div class="stats-grid">
         <div class="stat-card">
-            <div class="stat-value">@s.TotalRequests</div>
+            <div class="stat-value">@DisplayFormat.Count(s.TotalRequests)</div>
             <div class="stat-label">Запросов в выборке</div>
         </div>
         <div class="stat-card">
-            <div class="stat-value">@s.RequestsLastMinute</div>
+            <div class="stat-value">@DisplayFormat.Count(s.RequestsLastMinute)</div>
             <div class="stat-label">За последнюю минуту</div>
         </div>
         <div class="stat-card">
-            <div class="stat-value">@(s.TotalRequests > 0 ? (100.0 * (s.Count4xx + s.Count5xx) / s.TotalRequests).ToString("0.0") : "0")%</div>
+            <div class="stat-value">@DisplayFormat.Percent(s.ErrorRate)</div>
             <div class="stat-label">Ошибки (4xx+5xx)</div>
         </div>
         <div class="stat-card">
-            <div class="stat-value">@s.AvgDurationMs.ToString("0.0") мс</div>
-            <div class="stat-label">Средняя длительность</div>
+            <div class="stat-value">@DisplayFormat.Duration(s.AvgDurationMs)</div>
+            <div class="stat-label">Средняя длительность · p95 @DisplayFormat.Duration(s.P95DurationMs)</div>
         </div>
         <div class="stat-card">
-            <div class="stat-value">@(_metrics.GoMemAllocBytes is { } bytes ? $"{bytes / (1024.0 * 1024):0.0} МБ" : "—")</div>
+            <div class="stat-value">@(_metrics.GoMemAllocBytes is { } bytes ? DisplayFormat.Bytes(bytes) : "—")</div>
             <div class="stat-label">Память Caddy</div>
         </div>
     </div>
@@ -88,7 +121,12 @@ else
 @if (_snapshot is { Recent.Count: > 0 } snap)
 {
     <section class="card">
-        <h2>Последние запросы</h2>
+        <div class="card-head">
+            <div>
+                <h2>Последние запросы</h2>
+                <p class="muted small">Обновляются в реальном времени</p>
+            </div>
+        </div>
         <div class="table-scroll">
             <table class="compact">
                 <thead>
@@ -98,12 +136,12 @@ else
                     @foreach (var e in snap.Recent.Take(8))
                     {
                         <tr>
-                            <td>@e.Timestamp.ToLocalTime().ToString("HH:mm:ss")</td>
+                            <td>@e.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)</td>
                             <td><code>@e.Method</code></td>
                             <td>@e.Host</td>
                             <td class="break">@e.Uri</td>
                             <td>@e.Status</td>
-                            <td>@e.DurationMs.ToString("0.0")</td>
+                            <td>@e.DurationMs.ToString("0.0", CultureInfo.InvariantCulture)</td>
                         </tr>
                     }
                 </tbody>
@@ -113,40 +151,120 @@ else
     </section>
 }
 
-<div class="actions">
-    <button @onclick="RefreshAsync" disabled="@_loading">Обновить</button>
-</div>
-
 @code {
     private bool _loading = true;
+    private bool _busy;
+    private bool _auto = true;
+    private int _intervalSeconds = 2;
     private bool _adminOk;
     private string _adminError = "";
     private TrafficSnapshot? _snapshot;
     private PrometheusMetrics _metrics = new();
+    private DateTime? _lastUpdated;
+    private Timer? _timer;
+
+    private static readonly IntervalOption[] Intervals =
+    [
+        new(1, "1 с"),
+        new(2, "2 с"),
+        new(5, "5 с"),
+        new(10, "10 с"),
+    ];
 
     protected override async Task OnInitializedAsync()
     {
-        await RefreshAsync();
+        await RefreshAsync(initial: true);
+        if (_auto)
+        {
+            StartTimer();
+        }
     }
 
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(bool initial = false)
     {
-        _loading = true;
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        if (initial)
+        {
+            _loading = true;
+        }
+
         try
         {
-            var (ok, _, error) = await Gateway.GetConfigAsync();
-            _adminOk = ok;
-            _adminError = error;
-            var (metricOk, metrics, _) = await Gateway.GetMetricsAsync();
-            if (metricOk)
+            var configTask = Gateway.GetConfigAsync();
+            var metricsTask = Gateway.GetMetricsAsync();
+            var snapshotTask = AccessLog.GetSnapshotAsync();
+            var configResult = await configTask;
+            var metricResult = await metricsTask;
+            _snapshot = await snapshotTask;
+
+            _adminOk = configResult.Ok;
+            _adminError = configResult.Error;
+            if (metricResult.Ok)
             {
-                _metrics = metrics;
+                _metrics = metricResult.Metrics;
             }
-            _snapshot = await AccessLog.GetSnapshotAsync();
+            _lastUpdated = DateTime.Now;
         }
         finally
         {
-            _loading = false;
+            _busy = false;
+            if (initial)
+            {
+                _loading = false;
+            }
         }
     }
+
+    private void SelectInterval(int seconds)
+    {
+        _intervalSeconds = Math.Max(1, seconds);
+        if (_auto)
+        {
+            StartTimer();
+        }
+    }
+
+    private void ToggleAuto(ChangeEventArgs e)
+    {
+        _auto = e.Value is true;
+        if (_auto)
+        {
+            StartTimer();
+        }
+        else
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
+    }
+
+    private void StartTimer()
+    {
+        _timer?.Dispose();
+        if (!_auto)
+        {
+            _timer = null;
+            return;
+        }
+
+        var interval = TimeSpan.FromSeconds(Math.Max(1, _intervalSeconds));
+        _timer = new Timer(_ => _ = InvokeAsync(async () =>
+        {
+            if (!_auto)
+            {
+                return;
+            }
+            await RefreshAsync();
+            StateHasChanged();
+        }), null, interval, interval);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+
+    private sealed record IntervalOption(int Seconds, string Label);
 }
