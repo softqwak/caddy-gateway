@@ -664,6 +664,24 @@ pre.code {
     width: 132px;
 }
 
+.donut svg {
+    height: 100%;
+    inset: 0;
+    position: absolute;
+    width: 100%;
+}
+
+.donut-seg {
+    cursor: pointer;
+    fill: none;
+    stroke-width: 20;
+    transition: opacity 0.15s;
+}
+
+.donut-seg:hover { opacity: 0.82; }
+.donut.has-selection .donut-seg:not(.selected) { opacity: 0.3; }
+.donut-empty { fill: none; stroke: #2d3945; stroke-width: 20; }
+
 .donut-hole {
     align-items: center;
     background: var(--panel);
@@ -695,6 +713,43 @@ pre.code {
 .legend-dot { border-radius: 50%; display: inline-block; flex: 0 0 auto; height: 8px; width: 8px; }
 .legend-name { color: var(--muted); }
 
+.legend-button,
+.status-button,
+.hist-button,
+.bar-button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.legend-button {
+    padding: 4px 6px;
+    width: 100%;
+}
+
+.legend-button:hover,
+.status-button:hover,
+.hist-button:hover,
+.bar-button:hover {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: var(--border);
+}
+
+.legend-button.active,
+.status-button.active,
+.hist-button.selected,
+.bar-button.selected {
+    background: rgba(77, 163, 255, 0.12);
+    border-color: rgba(77, 163, 255, 0.65);
+}
+
+.legend-button.active .legend-name,
+.legend-button.active b { color: #a9d4ff; }
+
 .status-list, .split-lists > div:first-child { border-top: 1px solid var(--border); padding-top: 12px; }
 .split-lists > div:last-child { border-top: 1px solid var(--border); padding-top: 12px; }
 
@@ -718,6 +773,8 @@ pre.code {
 
 .status-row .badge { text-align: center; }
 .status-count { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.status-button { padding: 4px 6px; width: 100%; }
+.hist-button { padding: 4px 2px; }
 
 .bar-track {
     background: rgba(255, 255, 255, 0.06);
@@ -803,6 +860,8 @@ pre.code {
 }
 
 .bar-row { margin-bottom: 10px; }
+.bar-row.bar-button { display: block; margin-bottom: 6px; padding: 6px 8px; width: 100%; }
+.bar-row.bar-button:last-child { margin-bottom: 0; }
 .bar-row-head {
     display: flex;
     font-size: 12px;
@@ -814,6 +873,14 @@ pre.code {
 .bar-row-head b { color: var(--muted); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
 
 .breakdown-card .card-head { margin-bottom: 12px; }
+
+.breakdown-filters {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 10px;
+}
 
 .sort-bar {
     align-items: flex-start;

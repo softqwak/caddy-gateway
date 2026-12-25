@@ -61,20 +61,82 @@ public sealed class AccessLogService
         _settings = settings;
     }
 
-    public async Task<IReadOnlyList<RequestLogEntry>> GetEntriesAsync(
-        DateTime fromInclusive,
-        DateTime toExclusive,
+    public async Task<EntryQueryResult> QueryEntriesAsync(
+        TimeSpan? window,
+        DateTime? fromInclusive,
+        DateTime? toExclusive,
+        Func<RequestLogEntry, bool>? predicate,
+        Comparison<RequestLogEntry>? comparison,
+        int limit,
         CancellationToken ct = default)
     {
-        if (toExclusive <= fromInclusive)
+        var now = DateTime.UtcNow;
+        var cutoff = fromInclusive ?? (window.HasValue ? now - window.Value : (DateTime?)null);
+        var (allEntries, _, _) = await ReadEntriesAsync(cutoff, ct);
+        IEnumerable<RequestLogEntry> entries = allEntries;
+        if (fromInclusive.HasValue)
         {
-            return [];
+            entries = entries.Where(e => e.Timestamp >= fromInclusive.Value);
+        }
+        if (toExclusive.HasValue)
+        {
+            entries = entries.Where(e => e.Timestamp < toExclusive.Value);
+        }
+        if (predicate is not null)
+        {
+            entries = entries.Where(predicate);
         }
 
-        var (allEntries, _, _) = await ReadEntriesAsync(fromInclusive, ct);
-        return allEntries
-            .Where(e => e.Timestamp >= fromInclusive && e.Timestamp < toExclusive)
-            .ToList();
+        var list = entries.ToList();
+        var total = list.Count;
+        list.Sort(comparison ?? ((a, b) => b.Timestamp.CompareTo(a.Timestamp)));
+        if (limit > 0 && list.Count > limit)
+        {
+            list = list.GetRange(0, limit);
+        }
+        return new EntryQueryResult(list, total);
+    }
+
+    public async Task<BreakdownSet> GetBreakdownsAsync(
+        TimeSpan? window,
+        Func<RequestLogEntry, bool>? predicate = null,
+        CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var cutoff = window.HasValue ? now - window.Value : (DateTime?)null;
+        var (allEntries, _, _) = await ReadEntriesAsync(cutoff, ct);
+        IEnumerable<RequestLogEntry> entries = cutoff.HasValue
+            ? allEntries.Where(e => e.Timestamp >= cutoff.Value)
+            : allEntries;
+        if (predicate is not null)
+        {
+            entries = entries.Where(predicate);
+        }
+
+        var list = entries.ToList();
+        var total = list.Count;
+        return new BreakdownSet(
+            BuildBreakdowns(
+                list,
+                e => string.IsNullOrWhiteSpace(e.Host) ? "—" : e.Host,
+                total,
+                40),
+            BuildBreakdowns(
+                list,
+                e => $"{e.Host}{StripQuery(e.Uri)}",
+                total,
+                120),
+            BuildBreakdowns(
+                list,
+                e => string.IsNullOrWhiteSpace(e.RemoteIp) ? "—" : e.RemoteIp,
+                total,
+                80),
+            BuildBreakdowns(
+                list.Where(e => !string.IsNullOrWhiteSpace(e.UserAgent)),
+                e => e.UserAgent,
+                total,
+                60),
+            total);
     }
 
     public async Task<TrafficSnapshot> GetSnapshotAsync(TimeSpan? window = null, CancellationToken ct = default)
@@ -123,7 +185,7 @@ public sealed class AccessLogService
             .ToList();
 
         var methods = entries
-            .GroupBy(e => string.IsNullOrWhiteSpace(e.Method) ? "—" : e.Method.ToUpperInvariant())
+            .GroupBy(e => NormalizeMethod(e.Method))
             .Select(g => new CountItem(g.Key, g.Count(), Share(g.Count(), entries.Count)))
             .OrderByDescending(x => x.Count)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
@@ -470,7 +532,12 @@ public sealed class AccessLogService
 
         var total = sortedDurations.Count;
         return LatencyBounds
-            .Select((bound, index) => new HistogramBucket(bound.Label, counts[index], Share(counts[index], total)))
+            .Select((bound, index) => new HistogramBucket(
+                bound.Label,
+                counts[index],
+                Share(counts[index], total),
+                index == 0 ? 0 : LatencyBounds[index - 1].UpperBoundMs,
+                bound.UpperBoundMs))
             .ToList();
     }
 
@@ -534,7 +601,10 @@ public sealed class AccessLogService
 
     private static double Share(int count, int total) => total > 0 ? 100.0 * count / total : 0;
 
-    private static string NormalizeProtocol(string protocol)
+    public static string NormalizeMethod(string method) =>
+        string.IsNullOrWhiteSpace(method) ? "—" : method.ToUpperInvariant();
+
+    public static string NormalizeProtocol(string protocol)
     {
         if (string.IsNullOrWhiteSpace(protocol))
         {
@@ -972,7 +1042,21 @@ public sealed record CountItem(string Name, int Count, double Share = 0);
 
 public sealed record StatusItem(int Code, int Count, double Share);
 
-public sealed record HistogramBucket(string Label, int Count, double Share);
+public sealed record HistogramBucket(
+    string Label,
+    int Count,
+    double Share,
+    double LowerBoundMs = 0,
+    double UpperBoundMs = double.PositiveInfinity);
+
+public sealed record EntryQueryResult(IReadOnlyList<RequestLogEntry> Entries, int Total);
+
+public sealed record BreakdownSet(
+    IReadOnlyList<BreakdownItem> TopHosts,
+    IReadOnlyList<BreakdownItem> TopPaths,
+    IReadOnlyList<BreakdownItem> TopIps,
+    IReadOnlyList<BreakdownItem> TopUserAgents,
+    int TotalRequests);
 
 public sealed record TimeBucket(
     DateTime Start,

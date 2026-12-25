@@ -157,49 +157,75 @@ else
             <div class="card-head">
                 <div>
                     <h2>Коды ответов</h2>
-                    <p class="muted small">Доля классов статусов</p>
+                    <p class="muted small">Доля классов статусов · нажмите на сегмент или статус, чтобы отфильтровать поток запросов</p>
                 </div>
             </div>
+            @{
+                var donutSegments = DonutSegments(s);
+                var donutShift = 0.0;
+            }
             <div class="donut-wrap">
-                <div class="donut" style="@DonutStyle(s)">
+                <div class="donut @(donutSegments.Any(x => IsStatusClassSelected(x.StatusClass)) ? "has-selection" : null)">
+                    <svg viewBox="0 0 120 120" role="img" aria-label="Коды ответов">
+                        @if (donutSegments.Count == 0)
+                        {
+                            <circle class="donut-empty" cx="60" cy="60" r="46" />
+                        }
+                        else
+                        {
+                            @foreach (var segment in donutSegments)
+                            {
+                                var start = donutShift;
+                                donutShift += segment.Share;
+                                <circle class="donut-seg @(IsStatusClassSelected(segment.StatusClass) ? "selected" : null)"
+                                        cx="60" cy="60" r="46"
+                                        stroke="@segment.Color"
+                                        stroke-dasharray="@DonutDash(segment.Share)"
+                                        stroke-dashoffset="@DonutOffset(start)"
+                                        transform="rotate(-90 60 60)"
+                                        @onclick="() => SelectStatusClassAsync(segment.StatusClass)"
+                                        @onclick:stopPropagation="true" />
+                            }
+                        }
+                    </svg>
                     <div class="donut-hole">
                         <strong>@DisplayFormat.Percent(s.SuccessRate)</strong>
                         <span>2xx</span>
                     </div>
                 </div>
                 <div class="legend">
-                    <div class="legend-row">
+                    <button type="button" class="legend-row legend-button @(IsStatusClassSelected(2) ? "active" : null)" title="Показать в потоке запросов ответы 2xx" @onclick="() => SelectStatusClassAsync(2)">
                         <span class="legend-dot" style="background:#3fb950"></span>
                         <span class="legend-name">2xx</span>
                         <b>@DisplayFormat.Count(s.Count2xx)</b>
                         <span class="muted">@DisplayFormat.Share(ShareOf(s.Count2xx, s.TotalRequests))</span>
-                    </div>
-                    <div class="legend-row">
+                    </button>
+                    <button type="button" class="legend-row legend-button @(IsStatusClassSelected(3) ? "active" : null)" title="Показать в потоке запросов ответы 3xx" @onclick="() => SelectStatusClassAsync(3)">
                         <span class="legend-dot" style="background:#4da3ff"></span>
                         <span class="legend-name">3xx</span>
                         <b>@DisplayFormat.Count(s.Count3xx)</b>
                         <span class="muted">@DisplayFormat.Share(ShareOf(s.Count3xx, s.TotalRequests))</span>
-                    </div>
-                    <div class="legend-row">
+                    </button>
+                    <button type="button" class="legend-row legend-button @(IsStatusClassSelected(4) ? "active" : null)" title="Показать в потоке запросов ответы 4xx" @onclick="() => SelectStatusClassAsync(4)">
                         <span class="legend-dot" style="background:#d29922"></span>
                         <span class="legend-name">4xx</span>
                         <b>@DisplayFormat.Count(s.Count4xx)</b>
                         <span class="muted">@DisplayFormat.Share(ShareOf(s.Count4xx, s.TotalRequests))</span>
-                    </div>
-                    <div class="legend-row">
+                    </button>
+                    <button type="button" class="legend-row legend-button @(IsStatusClassSelected(5) ? "active" : null)" title="Показать в потоке запросов ответы 5xx" @onclick="() => SelectStatusClassAsync(5)">
                         <span class="legend-dot" style="background:#f85149"></span>
                         <span class="legend-name">5xx</span>
                         <b>@DisplayFormat.Count(s.Count5xx)</b>
                         <span class="muted">@DisplayFormat.Share(ShareOf(s.Count5xx, s.TotalRequests))</span>
-                    </div>
+                    </button>
                     @if (s.CountOther > 0)
                     {
-                        <div class="legend-row">
+                        <button type="button" class="legend-row legend-button @(IsStatusClassSelected(0) ? "active" : null)" title="Показать в потоке запросов прочие ответы" @onclick="() => SelectStatusClassAsync(0)">
                             <span class="legend-dot" style="background:#8b98a5"></span>
                             <span class="legend-name">Прочие</span>
                             <b>@DisplayFormat.Count(s.CountOther)</b>
                             <span class="muted">@DisplayFormat.Share(ShareOf(s.CountOther, s.TotalRequests))</span>
-                        </div>
+                        </button>
                     }
                 </div>
             </div>
@@ -210,11 +236,11 @@ else
                     <h3>Топ статусов</h3>
                     @foreach (var status in s.StatusCodes.Take(7))
                     {
-                        <div class="status-row" title="@status.Code — @status.Count запросов (@DisplayFormat.Share(status.Share))">
+                        <button type="button" class="status-row status-button @(IsStatusCodeSelected(status.Code) ? "active" : null)" title="@status.Code — @status.Count запросов (@DisplayFormat.Share(status.Share)). Нажмите, чтобы отфильтровать поток." @onclick="() => SelectStatusCodeAsync(status.Code)">
                             <span class="badge @StatusClass(status.Code)">@status.Code</span>
                             <div class="bar-track"><div class="bar-fill" style="width:@BarWidth(status.Count, statusMax)"></div></div>
                             <span class="status-count">@DisplayFormat.Count(status.Count)</span>
-                        </div>
+                        </button>
                     }
                 </div>
             }
@@ -227,12 +253,22 @@ else
                 <h2>Поток запросов</h2>
                 <p class="muted small">@StreamDescription</p>
             </div>
-            @if (_selectedBucketStart is not null)
+            @if (_selectedBucketStart is not null || _statusFilter is not null)
             {
                 <div class="stream-selection">
-                    <span class="badge info">с графика</span>
-                    <span class="muted small">@(_selectedLoading ? "загрузка записей…" : $"{_selectedEntries.Count} записей в интервале")</span>
-                    <button class="pill" @onclick="ClearBucketSelection">Сбросить выбор</button>
+                    @if (_selectedBucketStart is { } selectedStart)
+                    {
+                        <button type="button" class="pill active" title="Снять выбор интервала" @onclick="ClearBucketSelectionAsync">
+                            Интервал: @DisplayFormat.MoscowTime(selectedStart, "HH:mm:ss")–@DisplayFormat.MoscowTime(selectedStart.Add(_selectedBucketStep), "HH:mm:ss") ✕
+                        </button>
+                    }
+                    @if (_statusFilter is { } statusFilter)
+                    {
+                        <button type="button" class="pill active" title="Снять фильтр статуса" @onclick="ClearStatusFilterAsync">
+                            Статус: @statusFilter.Label ✕
+                        </button>
+                    }
+                    <span class="muted small">@(_queriedLoading ? "загрузка записей…" : $"{DisplayFormat.Count(_queriedTotal)} записей по условиям")</span>
                 </div>
             }
         </div>
@@ -260,9 +296,13 @@ else
             var recent = RecentEntries;
             var maxRecentMs = recent.Count > 0 ? recent.Max(x => x.DurationMs) : 1;
         }
-        @if (recent.Count == 0)
+        @if (_queriedLoading && UseQueriedStream)
         {
-            <p class="muted">@(_selectedLoading ? "Загрузка записей интервала…" : _selectedBucketStart is not null ? "В выбранном интервале нет записей по фильтру." : "Записей по выбранному фильтру нет.")</p>
+            <p class="muted">Загрузка записей…</p>
+        }
+        else if (recent.Count == 0)
+        {
+            <p class="muted">@(UseQueriedStream ? "Нет записей по выбранным условиям." : "Записей по выбранному фильтру нет.")</p>
         }
         else
         {
@@ -304,10 +344,10 @@ else
                     </tbody>
                 </table>
             </div>
-            @if (_selectedBucketStart is not null && _selectedEntries.Count > recent.Count)
+            @if (UseQueriedStream && _queriedTotal > recent.Count)
             {
                 <div class="card-foot">
-                    <span class="muted small">Показано @recent.Count из @_selectedEntries.Count записей интервала.</span>
+                    <span class="muted small">Показано @recent.Count из @DisplayFormat.Count(_queriedTotal) записей по выбранным условиям.</span>
                 </div>
             }
         }
@@ -318,7 +358,7 @@ else
             <div class="card-head">
                 <div>
                     <h2>Распределение задержек</h2>
-                    <p class="muted small">Гистограмма времени ответа и перцентили</p>
+                    <p class="muted small">Гистограмма времени ответа и перцентили · нажмите на столбец, чтобы отфильтровать разрезы</p>
                 </div>
                 <div class="pct-row">
                     <span class="pct-chip"><b>p50</b> @DisplayFormat.Duration(s.P50DurationMs)</span>
@@ -331,15 +371,17 @@ else
                 var histMax = Math.Max(1, s.LatencyHistogram.Select(x => x.Count).DefaultIfEmpty(0).Max());
             }
             <div class="histogram">
-                @foreach (var bucket in s.LatencyHistogram)
+                @for (var i = 0; i < s.LatencyHistogram.Count; i++)
                 {
-                    <div class="hist-col" title="@bucket.Label — @bucket.Count запросов (@DisplayFormat.Share(bucket.Share))">
+                    var bucket = s.LatencyHistogram[i];
+                    var index = i;
+                    <button type="button" class="hist-col hist-button @(_latencyFilterIndex == index ? "selected" : null)" title="@bucket.Label — @bucket.Count запросов (@DisplayFormat.Share(bucket.Share)). Нажмите, чтобы отфильтровать разрезы." @onclick="() => SelectLatencyBucketAsync(index, bucket)">
                         <div class="hist-value">@(bucket.Count > 0 ? DisplayFormat.Count(bucket.Count) : "")</div>
                         <div class="hist-track">
                             <div class="hist-bar" style="height:@HistHeight(bucket.Count, histMax)"></div>
                         </div>
                         <div class="hist-label">@bucket.Label</div>
-                    </div>
+                    </button>
                 }
             </div>
             <div class="latency-foot">
@@ -353,7 +395,7 @@ else
             <div class="card-head">
                 <div>
                     <h2>Методы и протоколы</h2>
-                    <p class="muted small">Как клиенты обращаются к шлюзу</p>
+                    <p class="muted small">Как клиенты обращаются к шлюзу · нажмите на метод или протокол, чтобы отфильтровать разрезы</p>
                 </div>
             </div>
             <div class="split-lists">
@@ -365,13 +407,13 @@ else
                     }
                     @foreach (var item in s.Methods.Take(7))
                     {
-                        <div class="bar-row">
+                        <button type="button" class="bar-row bar-button @(_breakdownMethod == item.Name ? "selected" : null)" title="@item.Name — нажмите, чтобы отфильтровать разрезы" @onclick="() => SelectMethodAsync(item.Name)">
                             <div class="bar-row-head">
                                 <span>@item.Name</span>
                                 <b>@DisplayFormat.Count(item.Count) · @DisplayFormat.Share(item.Share)</b>
                             </div>
                             <div class="bar-track"><div class="bar-fill" style="width:@ShareWidth(item.Share)"></div></div>
-                        </div>
+                        </button>
                     }
                 </div>
                 <div>
@@ -382,13 +424,13 @@ else
                     }
                     @foreach (var item in s.Protocols.Take(7))
                     {
-                        <div class="bar-row">
+                        <button type="button" class="bar-row bar-button @(_breakdownProtocol == item.Name ? "selected" : null)" title="@item.Name — нажмите, чтобы отфильтровать разрезы" @onclick="() => SelectProtocolAsync(item.Name)">
                             <div class="bar-row-head">
                                 <span>@item.Name</span>
                                 <b>@DisplayFormat.Count(item.Count) · @DisplayFormat.Share(item.Share)</b>
                             </div>
                             <div class="bar-track"><div class="bar-fill" style="width:@ShareWidth(item.Share)"></div></div>
-                        </div>
+                        </button>
                     }
                 </div>
             </div>
@@ -408,6 +450,29 @@ else
                 }
             </div>
         </div>
+        @if (HasBreakdownFilter)
+        {
+            <div class="breakdown-filters">
+                <span class="control-label">Выборка</span>
+                @if (_latencyFilterIndex.HasValue)
+                {
+                    <button type="button" class="pill active" title="Снять фильтр задержки" @onclick="ClearLatencyFilterAsync">Задержка: @_latencyFilterLabel ✕</button>
+                }
+                @if (_breakdownMethod is not null)
+                {
+                    <button type="button" class="pill active" title="Снять фильтр метода" @onclick="ClearMethodFilterAsync">Метод: @_breakdownMethod ✕</button>
+                }
+                @if (_breakdownProtocol is not null)
+                {
+                    <button type="button" class="pill active" title="Снять фильтр протокола" @onclick="ClearProtocolFilterAsync">Протокол: @_breakdownProtocol ✕</button>
+                }
+                @if (_filteredBreakdowns is { } filteredSet)
+                {
+                    <span class="muted small">@DisplayFormat.Count(filteredSet.TotalRequests) записей под фильтр</span>
+                }
+                <button type="button" class="link-btn" @onclick="ClearBreakdownFiltersAsync">Сбросить все</button>
+            </div>
+        }
         <div class="sort-bar">
             <div class="sort-pills">
                 @foreach (var option in SortOptions)
@@ -424,9 +489,13 @@ else
             var sourceCount = SourceItems.Count;
             var breakdownMax = breakdown.Count > 0 ? breakdown.Max(x => x.Count) : 1;
         }
-        @if (sourceCount == 0)
+        @if (_breakdownLoading && breakdown.Count == 0)
         {
-            <p class="muted">Нет данных для выбранного разреза.</p>
+            <p class="muted">Загрузка выборки…</p>
+        }
+        else if (sourceCount == 0)
+        {
+            <p class="muted">@(HasBreakdownFilter ? "Нет записей под выбранные фильтры." : "Нет данных для выбранного разреза.")</p>
         }
         else
         {
@@ -507,8 +576,20 @@ else
     private RecentSort _recentSort = RecentSort.Newest;
     private DateTime? _selectedBucketStart;
     private TimeSpan _selectedBucketStep = TimeSpan.FromSeconds(30);
-    private IReadOnlyList<RequestLogEntry> _selectedEntries = [];
-    private bool _selectedLoading;
+    private StatusFilter? _statusFilter;
+    private IReadOnlyList<RequestLogEntry> _queriedEntries = [];
+    private int _queriedTotal;
+    private bool _queriedLoading;
+    private int _streamRequestId;
+    private int? _latencyFilterIndex;
+    private string? _latencyFilterLabel;
+    private double _latencyFilterMinMs;
+    private double _latencyFilterMaxMs;
+    private string? _breakdownMethod;
+    private string? _breakdownProtocol;
+    private BreakdownSet? _filteredBreakdowns;
+    private bool _breakdownLoading;
+    private int _breakdownRequestId;
 
     private static readonly PeriodOption[] Periods =
     [
@@ -584,15 +665,33 @@ else
     private IReadOnlyList<double> BytesSeries => _snapshot?.Timeline.Select(b => (double)b.Bytes).ToList() ?? [];
     private IReadOnlyList<double> ClientsSeries => _snapshot?.Timeline.Select(b => (double)b.UniqueClients).ToList() ?? [];
 
-    private IReadOnlyList<BreakdownItem> SourceItems => _snapshot is null
-        ? []
-        : _breakdownKind switch
+    private bool HasBreakdownFilter => _latencyFilterIndex.HasValue || _breakdownMethod is not null || _breakdownProtocol is not null;
+
+    private bool UseQueriedStream => _selectedBucketStart.HasValue || _statusFilter is not null;
+
+    private IReadOnlyList<BreakdownItem> SourceItems
+    {
+        get
         {
-            BreakdownKind.Hosts => _snapshot.TopHosts,
-            BreakdownKind.Ips => _snapshot.TopIps,
-            BreakdownKind.UserAgents => _snapshot.TopUserAgents,
-            _ => _snapshot.TopPaths,
-        };
+            if (_snapshot is null)
+            {
+                return [];
+            }
+
+            if (HasBreakdownFilter && _filteredBreakdowns is not { } filtered)
+            {
+                return [];
+            }
+
+            return _breakdownKind switch
+            {
+                BreakdownKind.Hosts => HasBreakdownFilter ? _filteredBreakdowns!.TopHosts : _snapshot.TopHosts,
+                BreakdownKind.Ips => HasBreakdownFilter ? _filteredBreakdowns!.TopIps : _snapshot.TopIps,
+                BreakdownKind.UserAgents => HasBreakdownFilter ? _filteredBreakdowns!.TopUserAgents : _snapshot.TopUserAgents,
+                _ => HasBreakdownFilter ? _filteredBreakdowns!.TopPaths : _snapshot.TopPaths,
+            };
+        }
+    }
 
     private IReadOnlyList<BreakdownItem> SortedBreakdown
     {
@@ -613,9 +712,12 @@ else
                 return [];
             }
 
-            IEnumerable<RequestLogEntry> items = _selectedBucketStart.HasValue
-                ? _selectedEntries
-                : _snapshot.Recent;
+            if (UseQueriedStream)
+            {
+                return _queriedEntries;
+            }
+
+            IEnumerable<RequestLogEntry> items = _snapshot.Recent;
             items = _recentFilter switch
             {
                 RecentFilter.Errors => items.Where(e => e.Status >= 400),
@@ -633,13 +735,28 @@ else
                     .ThenByDescending(e => e.Timestamp),
                 _ => items.OrderByDescending(e => e.Timestamp),
             };
-            return items.Take(_selectedBucketStart.HasValue ? 200 : 50).ToList();
+            return items.Take(50).ToList();
         }
     }
 
-    private string StreamDescription => _selectedBucketStart is { } start
-        ? $"Записи за выбранный на графике интервал · {DisplayFormat.MoscowTime(start, "dd.MM HH:mm:ss")} — {DisplayFormat.MoscowTime(start.Add(_selectedBucketStep), "HH:mm:ss")} МСК"
-        : "Последние 100 записей из access-лога · обновляются в реальном времени";
+    private string StreamDescription
+    {
+        get
+        {
+            if (_selectedBucketStart is { } start)
+            {
+                var text = $"Записи за выбранный на графике интервал · {DisplayFormat.MoscowTime(start, "dd.MM HH:mm:ss")} — {DisplayFormat.MoscowTime(start.Add(_selectedBucketStep), "HH:mm:ss")} МСК";
+                return _statusFilter is { } status ? $"{text} · статус: {status.Label}" : text;
+            }
+
+            if (_statusFilter is { } statusOnly)
+            {
+                return $"Записи выбранного периода со статусом {statusOnly.Label} · обновляются в реальном времени";
+            }
+
+            return "Последние 100 записей из access-лога · обновляются в реальном времени";
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -663,9 +780,13 @@ else
             _snapshot = await AccessLog.GetSnapshotAsync(SelectedPeriod.Window);
             _error = null;
             _lastUpdated = DateTime.UtcNow;
-            if (_selectedBucketStart is not null)
+            if (UseQueriedStream)
             {
-                await LoadSelectedEntriesAsync();
+                await RefreshStreamAsync();
+            }
+            if (HasBreakdownFilter)
+            {
+                await LoadFilteredBreakdownsAsync();
             }
         }
         catch (Exception ex)
@@ -690,7 +811,7 @@ else
     {
         if (_selectedBucketStart == bucket.Start)
         {
-            ClearBucketSelection();
+            await ClearBucketSelectionAsync();
             return;
         }
 
@@ -698,45 +819,299 @@ else
         var step = _snapshot?.TimelineStep ?? TimeSpan.Zero;
         _selectedBucketStep = step > TimeSpan.Zero ? step : TimeSpan.FromMinutes(1);
         ApplyMetricToStream();
-        await LoadSelectedEntriesAsync();
+        await RefreshStreamAsync();
     }
 
     private void ClearBucketSelection()
     {
         _selectedBucketStart = null;
-        _selectedEntries = [];
-        _selectedLoading = false;
+        _queriedEntries = [];
+        _queriedTotal = 0;
+        _queriedLoading = false;
     }
 
-    private async Task LoadSelectedEntriesAsync()
+    private async Task ClearBucketSelectionAsync()
     {
-        if (_selectedBucketStart is not { } start)
+        ClearBucketSelection();
+        await RefreshStreamAsync();
+    }
+
+    private async Task SelectStatusClassAsync(int statusClass)
+    {
+        if (_statusFilter is { } current && current.StatusClass == statusClass)
         {
-            _selectedEntries = [];
+            _statusFilter = null;
+        }
+        else
+        {
+            _statusFilter = new StatusFilter(statusClass, null, StatusClassLabel(statusClass));
+        }
+        await RefreshStreamAsync();
+    }
+
+    private static string StatusClassLabel(int statusClass) => statusClass switch
+    {
+        2 => "2xx",
+        3 => "3xx",
+        4 => "4xx",
+        5 => "5xx",
+        _ => "Прочие",
+    };
+
+    private async Task SelectStatusCodeAsync(int code)
+    {
+        if (_statusFilter is { } current && current.StatusCode == code)
+        {
+            _statusFilter = null;
+        }
+        else
+        {
+            _statusFilter = new StatusFilter(null, code, code.ToString(CultureInfo.InvariantCulture));
+        }
+        await RefreshStreamAsync();
+    }
+
+    private async Task ClearStatusFilterAsync()
+    {
+        if (_statusFilter is null)
+        {
+            return;
+        }
+        _statusFilter = null;
+        await RefreshStreamAsync();
+    }
+
+    private bool IsStatusClassSelected(int statusClass) =>
+        _statusFilter is { StatusClass: { } selected } && selected == statusClass;
+
+    private bool IsStatusCodeSelected(int code) =>
+        _statusFilter is { StatusCode: { } selected } && selected == code;
+
+    private static bool MatchesStatusClass(int status, int statusClass) => statusClass switch
+    {
+        2 => status is >= 200 and < 300,
+        3 => status is >= 300 and < 400,
+        4 => status is >= 400 and < 500,
+        5 => status >= 500,
+        _ => status < 200,
+    };
+
+    private Func<RequestLogEntry, bool>? BuildStreamPredicate()
+    {
+        var statusClass = _statusFilter?.StatusClass;
+        var statusCode = _statusFilter?.StatusCode;
+        var preset = _recentFilter;
+        if (statusClass is null && statusCode is null && preset == RecentFilter.All)
+        {
+            return null;
+        }
+
+        return e =>
+        {
+            if (statusClass is { } cls && !MatchesStatusClass(e.Status, cls))
+            {
+                return false;
+            }
+            if (statusCode is { } code && e.Status != code)
+            {
+                return false;
+            }
+            return preset switch
+            {
+                RecentFilter.Errors => e.Status >= 400,
+                RecentFilter.ServerErrors => e.Status >= 500,
+                RecentFilter.Slow => e.DurationMs >= 300,
+                RecentFilter.Heavy => e.Size >= 100 * 1024,
+                _ => true,
+            };
+        };
+    }
+
+    private Comparison<RequestLogEntry> BuildStreamComparison() => _recentSort switch
+    {
+        RecentSort.Slowest => (a, b) =>
+        {
+            var c = b.DurationMs.CompareTo(a.DurationMs);
+            return c != 0 ? c : b.Timestamp.CompareTo(a.Timestamp);
+        },
+        RecentSort.Largest => (a, b) =>
+        {
+            var c = b.Size.CompareTo(a.Size);
+            return c != 0 ? c : b.Timestamp.CompareTo(a.Timestamp);
+        },
+        RecentSort.ErrorFirst => (a, b) =>
+        {
+            var c = ErrorRank(b).CompareTo(ErrorRank(a));
+            return c != 0 ? c : b.Timestamp.CompareTo(a.Timestamp);
+        },
+        _ => (a, b) => b.Timestamp.CompareTo(a.Timestamp),
+    };
+
+    private static int ErrorRank(RequestLogEntry entry) => entry.Status >= 500 ? 2 : entry.Status >= 400 ? 1 : 0;
+
+    private async Task RefreshStreamAsync()
+    {
+        if (!UseQueriedStream)
+        {
+            _queriedEntries = [];
+            _queriedTotal = 0;
+            _queriedLoading = false;
             return;
         }
 
-        _selectedLoading = true;
+        var requestId = ++_streamRequestId;
+        _queriedLoading = true;
         try
         {
-            var entries = await AccessLog.GetEntriesAsync(start, start.Add(_selectedBucketStep));
-            if (_selectedBucketStart == start)
+            var from = _selectedBucketStart;
+            DateTime? to = from?.Add(_selectedBucketStep);
+            var result = await AccessLog.QueryEntriesAsync(
+                from.HasValue ? null : SelectedPeriod.Window,
+                from,
+                to,
+                BuildStreamPredicate(),
+                BuildStreamComparison(),
+                200);
+            if (requestId == _streamRequestId)
             {
-                _selectedEntries = entries;
+                _queriedEntries = result.Entries;
+                _queriedTotal = result.Total;
             }
         }
         catch (Exception ex)
         {
-            _error = ex.Message;
-            if (_selectedBucketStart == start)
+            if (requestId == _streamRequestId)
             {
-                _selectedEntries = [];
+                _error = ex.Message;
+                _queriedEntries = [];
+                _queriedTotal = 0;
             }
         }
         finally
         {
-            _selectedLoading = false;
+            if (requestId == _streamRequestId)
+            {
+                _queriedLoading = false;
+            }
         }
+    }
+
+    private async Task SelectLatencyBucketAsync(int index, HistogramBucket bucket)
+    {
+        if (_latencyFilterIndex == index)
+        {
+            _latencyFilterIndex = null;
+            _latencyFilterLabel = null;
+        }
+        else
+        {
+            _latencyFilterIndex = index;
+            _latencyFilterLabel = bucket.Label;
+            _latencyFilterMinMs = bucket.LowerBoundMs;
+            _latencyFilterMaxMs = bucket.UpperBoundMs;
+        }
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task SelectMethodAsync(string method)
+    {
+        _breakdownMethod = _breakdownMethod == method ? null : method;
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task SelectProtocolAsync(string protocol)
+    {
+        _breakdownProtocol = _breakdownProtocol == protocol ? null : protocol;
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task ClearLatencyFilterAsync()
+    {
+        _latencyFilterIndex = null;
+        _latencyFilterLabel = null;
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task ClearMethodFilterAsync()
+    {
+        _breakdownMethod = null;
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task ClearProtocolFilterAsync()
+    {
+        _breakdownProtocol = null;
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task ClearBreakdownFiltersAsync()
+    {
+        _latencyFilterIndex = null;
+        _latencyFilterLabel = null;
+        _breakdownMethod = null;
+        _breakdownProtocol = null;
+        await LoadFilteredBreakdownsAsync();
+    }
+
+    private async Task LoadFilteredBreakdownsAsync()
+    {
+        if (!HasBreakdownFilter)
+        {
+            _filteredBreakdowns = null;
+            _breakdownLoading = false;
+            return;
+        }
+
+        var requestId = ++_breakdownRequestId;
+        _breakdownLoading = true;
+        try
+        {
+            var set = await AccessLog.GetBreakdownsAsync(SelectedPeriod.Window, BuildBreakdownPredicate());
+            if (requestId == _breakdownRequestId)
+            {
+                _filteredBreakdowns = set;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (requestId == _breakdownRequestId)
+            {
+                _error = ex.Message;
+                _filteredBreakdowns = null;
+            }
+        }
+        finally
+        {
+            if (requestId == _breakdownRequestId)
+            {
+                _breakdownLoading = false;
+            }
+        }
+    }
+
+    private Func<RequestLogEntry, bool> BuildBreakdownPredicate()
+    {
+        var hasLatency = _latencyFilterIndex.HasValue;
+        var minMs = _latencyFilterMinMs;
+        var maxMs = _latencyFilterMaxMs;
+        var method = _breakdownMethod;
+        var protocol = _breakdownProtocol;
+        return e =>
+        {
+            if (hasLatency && !(e.DurationMs >= minMs && e.DurationMs < maxMs))
+            {
+                return false;
+            }
+            if (method is not null && AccessLogService.NormalizeMethod(e.Method) != method)
+            {
+                return false;
+            }
+            if (protocol is not null && AccessLogService.NormalizeProtocol(e.Protocol) != protocol)
+            {
+                return false;
+            }
+            return true;
+        };
     }
 
     private void ApplyMetricToStream()
@@ -771,12 +1146,13 @@ else
         }
     }
 
-    private void SelectMetric(TrafficMetric metric)
+    private async Task SelectMetric(TrafficMetric metric)
     {
         _metric = metric;
         if (_selectedBucketStart is not null)
         {
             ApplyMetricToStream();
+            await RefreshStreamAsync();
         }
     }
 
@@ -797,9 +1173,23 @@ else
 
     private void ToggleShowAll() => _showAllBreakdown = !_showAllBreakdown;
 
-    private void SelectRecentFilter(RecentFilter filter) => _recentFilter = filter;
+    private async Task SelectRecentFilter(RecentFilter filter)
+    {
+        _recentFilter = filter;
+        if (UseQueriedStream)
+        {
+            await RefreshStreamAsync();
+        }
+    }
 
-    private void SelectRecentSort(RecentSort sort) => _recentSort = sort;
+    private async Task SelectRecentSort(RecentSort sort)
+    {
+        _recentSort = sort;
+        if (UseQueriedStream)
+        {
+            await RefreshStreamAsync();
+        }
+    }
 
     private void ToggleAuto(ChangeEventArgs e)
     {
@@ -911,37 +1301,43 @@ else
         _ => "Хост и путь",
     };
 
-    private string DonutStyle(TrafficSnapshot s)
-    {
-        if (s.TotalRequests <= 0)
-        {
-            return "background: conic-gradient(#2d3945 0% 100%);";
-        }
-
-        var parts = new List<string>();
-        var cursor = 0.0;
-        void Add(int count, string color)
-        {
-            if (count <= 0)
-            {
-                return;
-            }
-            var next = cursor + 100.0 * count / s.TotalRequests;
-            parts.Add($"{color} {Inv(cursor)}% {Inv(next)}%");
-            cursor = next;
-        }
-
-        Add(s.Count2xx, "#3fb950");
-        Add(s.Count3xx, "#4da3ff");
-        Add(s.Count4xx, "#d29922");
-        Add(s.Count5xx, "#f85149");
-        Add(s.CountOther, "#8b98a5");
-        return "background: conic-gradient(" + string.Join(", ", parts) + ");";
-    }
-
     private static double ShareOf(int count, int total) => total > 0 ? 100.0 * count / total : 0;
 
-    private static string Inv(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    private const double DonutRadius = 46;
+    private static double DonutCircumference => 2 * Math.PI * DonutRadius;
+
+    private static IReadOnlyList<DonutSegment> DonutSegments(TrafficSnapshot s)
+    {
+        var list = new List<DonutSegment>();
+        if (s.Count2xx > 0)
+        {
+            list.Add(new DonutSegment("2xx", "#3fb950", 2, ShareOf(s.Count2xx, s.TotalRequests)));
+        }
+        if (s.Count3xx > 0)
+        {
+            list.Add(new DonutSegment("3xx", "#4da3ff", 3, ShareOf(s.Count3xx, s.TotalRequests)));
+        }
+        if (s.Count4xx > 0)
+        {
+            list.Add(new DonutSegment("4xx", "#d29922", 4, ShareOf(s.Count4xx, s.TotalRequests)));
+        }
+        if (s.Count5xx > 0)
+        {
+            list.Add(new DonutSegment("5xx", "#f85149", 5, ShareOf(s.Count5xx, s.TotalRequests)));
+        }
+        if (s.CountOther > 0)
+        {
+            list.Add(new DonutSegment("Прочие", "#8b98a5", 0, ShareOf(s.CountOther, s.TotalRequests)));
+        }
+        return list;
+    }
+
+    private static string DonutDash(double share) =>
+        (DonutCircumference * share / 100.0).ToString("0.###", CultureInfo.InvariantCulture)
+        + " " + DonutCircumference.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string DonutOffset(double startShare) =>
+        (-DonutCircumference * startShare / 100.0).ToString("0.###", CultureInfo.InvariantCulture);
 
     private static string BarWidth(double value, double max) =>
         max > 0 ? Math.Clamp(100.0 * value / max, 0, 100).ToString("0.#", CultureInfo.InvariantCulture) + "%" : "0%";
@@ -1013,4 +1409,6 @@ else
     private sealed record SortOption(SortPreset Preset, string Label, string Description, bool DefaultAscending);
     private sealed record RecentFilterOption(RecentFilter Filter, string Label, string Description);
     private sealed record RecentSortOption(RecentSort Sort, string Label, string Description);
+    private sealed record StatusFilter(int? StatusClass, int? StatusCode, string Label);
+    private sealed record DonutSegment(string Label, string Color, int StatusClass, double Share);
 }
