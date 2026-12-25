@@ -2,7 +2,7 @@
 @using System.Text
 @using CaddyGateway.Ui.Services
 
-<svg class="traffic-chart" viewBox="0 0 800 250" role="img" aria-label="@AriaLabel" preserveAspectRatio="xMidYMid meet">
+<svg class="traffic-chart @(OnBucketClick.HasDelegate ? "interactive" : null)" viewBox="0 0 800 250" role="img" aria-label="@AriaLabel" preserveAspectRatio="xMidYMid meet">
     <defs>
         <linearGradient id="traffic-fill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="@_color" stop-opacity="0.34" />
@@ -41,13 +41,14 @@
         var point = _points[i];
         var bucket = Buckets[i];
         var tipX = Math.Clamp(point.X - 80, Left, Width - Right - 160);
-        <g class="chart-col">
+        var isSelected = SelectedBucketStart.HasValue && SelectedBucketStart.Value == bucket.Start;
+        <g class="chart-col @(isSelected ? "selected" : null)" @onclick="() => OnBucketClick.InvokeAsync(bucket)" @onclick:stopPropagation="true">
             <rect class="chart-hit" x="@Fmt(point.HitX)" y="@Fmt(Top)" width="@Fmt(point.HitWidth)" height="@Fmt(PlotHeight)" />
             <line class="chart-hover-line" x1="@Fmt(point.X)" y1="@Fmt(Top)" x2="@Fmt(point.X)" y2="@Fmt(Top + PlotHeight)" />
             <circle class="chart-dot" cx="@Fmt(point.X)" cy="@Fmt(point.Y)" r="4.5" fill="@_color" />
             <g class="chart-tip" transform="translate(@Fmt(tipX) 8)">
                 <rect width="160" height="48" rx="8" class="chart-tip-bg" />
-                @SvgText(11, 19, bucket.Start.ToLocalTime().ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture), null, "chart-tip-title")
+                @SvgText(11, 19, DisplayFormat.MoscowTime(bucket.Start, "dd.MM HH:mm:ss"), null, "chart-tip-title")
                 @SvgText(11, 37, FormatBucketValue(bucket), null, "chart-tip-value")
             </g>
         </g>
@@ -63,6 +64,12 @@
 
     [Parameter]
     public string AriaLabel { get; set; } = "График трафика";
+
+    [Parameter]
+    public DateTime? SelectedBucketStart { get; set; }
+
+    [Parameter]
+    public EventCallback<TimeBucket> OnBucketClick { get; set; }
 
     private const double Width = 800;
     private const double Height = 250;

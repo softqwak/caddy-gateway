@@ -5,6 +5,23 @@ namespace CaddyGateway.Ui.Services;
 public static class DisplayFormat
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+    private static readonly TimeZoneInfo MoscowZone = ResolveMoscowZone();
+
+    /// <summary>Переводит время UTC в московское для отображения в интерфейсе.</summary>
+    public static DateTime ToMoscow(DateTime value)
+    {
+        var utc = value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+        };
+        return TimeZoneInfo.ConvertTimeFromUtc(utc, MoscowZone);
+    }
+
+    /// <summary>Форматирует время из UTC в московское; для null возвращает прочерк.</summary>
+    public static string MoscowTime(DateTime? value, string format = "HH:mm:ss") =>
+        value is { } time ? ToMoscow(time).ToString(format, Invariant) : "—";
 
     public static string Count(long value) => value.ToString("N0", Invariant).Replace(",", " ");
 
@@ -71,4 +88,23 @@ public static class DisplayFormat
     public static string Percent(double value) => value.ToString("0.0", Invariant) + "%";
 
     public static string Share(double value) => value.ToString("0.0", Invariant) + "%";
+
+    private static TimeZoneInfo ResolveMoscowZone()
+    {
+        foreach (var id in new[] { "Europe/Moscow", "Russian Standard Time" })
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(id);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+            }
+            catch (InvalidTimeZoneException)
+            {
+            }
+        }
+
+        return TimeZoneInfo.CreateCustomTimeZone("MSK", TimeSpan.FromHours(3), "Москва", "Москва");
+    }
 }

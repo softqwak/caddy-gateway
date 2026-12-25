@@ -19,6 +19,7 @@
         <label>APP_HOST <input @bind="_appHost" /></label>
         <label>HUB_HOST <input @bind="_hubHost" /></label>
         <label>REDIRECT_HOST <input @bind="_redirectHost" /></label>
+        <label>UI_HOST <input @bind="_uiHost" /></label>
         <label>API_UPSTREAM <input @bind="_apiUpstream" /></label>
         <label>FRONTEND_UPSTREAM <input @bind="_frontendUpstream" /></label>
         <label>HUB_UPSTREAM <input @bind="_hubUpstream" /></label>
@@ -57,6 +58,7 @@
     private string _appHost = "";
     private string _hubHost = "";
     private string _redirectHost = "";
+    private string _uiHost = "";
     private string _apiUpstream = "";
     private string _frontendUpstream = "";
     private string _hubUpstream = "";
@@ -85,6 +87,7 @@
             _appHost = env.GetValueOrDefault("APP_HOST", "");
             _hubHost = env.GetValueOrDefault("HUB_HOST", "");
             _redirectHost = env.GetValueOrDefault("REDIRECT_HOST", "");
+            _uiHost = env.GetValueOrDefault("UI_HOST", "");
             _apiUpstream = env.GetValueOrDefault("API_UPSTREAM", "");
             _frontendUpstream = env.GetValueOrDefault("FRONTEND_UPSTREAM", "");
             _hubUpstream = env.GetValueOrDefault("HUB_UPSTREAM", "");
@@ -128,6 +131,7 @@
                 ["APP_HOST"] = _appHost.Trim(),
                 ["HUB_HOST"] = _hubHost.Trim(),
                 ["REDIRECT_HOST"] = _redirectHost.Trim(),
+                ["UI_HOST"] = _uiHost.Trim(),
                 ["API_UPSTREAM"] = _apiUpstream.Trim(),
                 ["FRONTEND_UPSTREAM"] = _frontendUpstream.Trim(),
                 ["HUB_UPSTREAM"] = _hubUpstream.Trim(),
@@ -161,7 +165,7 @@
     {
         string[] required =
         [
-            _bindIp, _acmeEmail, _siteHost, _appHost, _hubHost, _redirectHost,
+            _bindIp, _acmeEmail, _siteHost, _appHost, _hubHost, _redirectHost, _uiHost,
             _apiUpstream, _frontendUpstream, _hubUpstream, _hubAskUrl, _edgeNetwork, _uiBindIp, _uiPort, _uiUsername
         ];
         if (required.Any(string.IsNullOrWhiteSpace))

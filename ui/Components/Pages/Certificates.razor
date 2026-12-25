@@ -25,7 +25,7 @@ else
             <tr>
                 <th>Домен</th>
                 <th>Статус</th>
-                <th>Действует до (UTC)</th>
+                <th>Действует до (МСК)</th>
                 <th>Осталось дней</th>
                 <th>Издатель</th>
             </tr>
@@ -46,7 +46,7 @@ else
                             <div class="muted small">@item.Error</div>
                         }
                     </td>
-                    <td>@(item.NotAfter?.ToString("yyyy-MM-dd HH:mm") ?? "—")</td>
+                    <td>@DisplayFormat.MoscowTime(item.NotAfter, "yyyy-MM-dd HH:mm")</td>
                     <td>@(item.DaysLeft?.ToString() ?? "—")</td>
                     <td class="small">@item.Issuer</td>
                 </tr>

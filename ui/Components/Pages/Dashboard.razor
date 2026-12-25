@@ -8,8 +8,9 @@
 
 <div class="page-head">
     <div>
-        <div class="eyebrow">Панель Caddy · live</div>
+        <div class="eyebrow">Сводка шлюза · live</div>
         <h1>Обзор шлюза</h1>
+        <p class="muted">Критичное состояние, свежие события, важные узлы и полная сводка показателей. Время — МСК.</p>
     </div>
     <div class="live-toolbar">
         <div class="live-status @(_auto ? "on" : null)">
@@ -35,120 +36,466 @@
         </label>
     </div>
     <div class="control-meta">
-        <span class="muted small">Обновлено: @(_lastUpdated?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—")</span>
+        <span class="muted small">Обновлено: @DisplayFormat.MoscowTime(_lastUpdated) МСК</span>
     </div>
 </div>
 
 @if (_loading)
 {
-    <p class="muted">Проверка состояния admin API Caddy…</p>
-}
-else if (_adminOk)
-{
-    <div class="alert ok">Admin API Caddy доступен. Шлюз отвечает.</div>
+    <section class="card">
+        <p class="muted">Проверка состояния admin API Caddy и загрузка сводки…</p>
+    </section>
 }
 else
 {
-    <div class="alert error">Admin API Caddy недоступен: @_adminError</div>
-}
+    var issues = BuildIssues(_snapshot);
+    var tone = issues.Any(x => x.Tone == "error") ? "error" : issues.Any(x => x.Tone == "warn") ? "warn" : "ok";
+    var toneClass = tone switch { "error" => "error", "warn" => "warn", _ => "ok" };
+    var toneBadge = tone switch { "error" => "Критично", "warn" => "Внимание", _ => "Норма" };
+    var healthyCount = HealthyCount;
+    var activeRequests = ActiveRequests;
+    var reloadOk = _metrics.ConfigReloadSuccessful;
 
-@if (_snapshot is { } s)
-{
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-value">@DisplayFormat.Count(s.TotalRequests)</div>
-            <div class="stat-label">Запросов в выборке</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@DisplayFormat.Count(s.RequestsLastMinute)</div>
-            <div class="stat-label">За последнюю минуту</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@DisplayFormat.Percent(s.ErrorRate)</div>
-            <div class="stat-label">Ошибки (4xx+5xx)</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@DisplayFormat.Duration(s.AvgDurationMs)</div>
-            <div class="stat-label">Средняя длительность · p95 @DisplayFormat.Duration(s.P95DurationMs)</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-value">@(_metrics.GoMemAllocBytes is { } bytes ? DisplayFormat.Bytes(bytes) : "—")</div>
-            <div class="stat-label">Память Caddy</div>
-        </div>
-    </div>
-}
+    <div class="overview-page">
+        <section class="overview-critical">
+            <div class="overview-hero card tone-@tone">
+                <div class="overview-hero-head">
+                    <div>
+                        <div class="overview-kicker"><span class="status-orb"></span> Состояние сейчас</div>
+                        <h2>@HeroTitle(issues)</h2>
+                        <p class="muted">@HeroSummary(_snapshot)</p>
+                    </div>
+                    <div class="overview-hero-side">
+                        <span class="badge @toneClass">@toneBadge</span>
+                        <span class="muted small">@DisplayFormat.MoscowTime(_lastUpdated) МСК</span>
+                    </div>
+                </div>
+                @if (issues.Count > 0)
+                {
+                    <div class="issue-list">
+                        @foreach (var issue in issues)
+                        {
+                            <div class="issue-row @issue.Tone">
+                                <span class="issue-mark"></span>
+                                <div>
+                                    <b>@issue.Title</b>
+                                    <span class="muted">@issue.Detail</span>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="overview-clear">Критичных отклонений нет: admin API, upstream и метрики Caddy в норме.</div>
+                }
+            </div>
 
-<div class="grid">
-    <section class="card">
-        <h2>Домены</h2>
-        @if (Settings.Hosts.Count == 0)
+            <div class="critical-grid">
+                <article class="stat-card critical-tile">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Admin API</span>
+                        <span class="badge @(_adminOk ? "ok" : "error")">@(_adminOk ? "OK" : "FAIL")</span>
+                    </div>
+                    <div class="kpi-value @(_adminOk ? null : "text-error")">@(_adminOk ? "Доступен" : "Недоступен")</div>
+                    <div class="kpi-sub">@(_adminOk ? "GET /config/ отвечает" : Truncate(_adminError, 90))</div>
+                </article>
+                <article class="stat-card critical-tile">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Upstreams</span>
+                        <span class="badge @(UnhealthyCount > 0 ? "error" : _upstreams.Count > 0 && _metricsOk ? "ok" : "warn")">
+                            @(_upstreams.Count > 0 && _metricsOk ? $"{healthyCount}/{_upstreams.Count} healthy" : "нет данных")
+                        </span>
+                    </div>
+                    <div class="kpi-value">@(_upstreams.Count > 0 && _metricsOk ? $"{healthyCount} / {_upstreams.Count}" : _upstreams.Count > 0 ? $"{_upstreams.Count} шт." : "—")</div>
+                    <div class="kpi-sub">активных запросов: @DisplayFormat.Count(activeRequests) · fails: @DisplayFormat.Count(TotalFails)</div>
+                </article>
+                <article class="stat-card critical-tile">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Ошибки 4xx + 5xx</span>
+                        @if (_snapshot is { } errSnap)
+                        {
+                            <span class="badge @(errSnap.ErrorRate >= 5 ? "error" : errSnap.ErrorRate >= 1 ? "warn" : "ok")">
+                                @(errSnap.ErrorRate >= 5 ? "высокая доля" : errSnap.ErrorRate >= 1 ? "есть ошибки" : "норма")
+                            </span>
+                        }
+                    </div>
+                    <div class="kpi-value @(ErrorTone(_snapshot))">@(_snapshot is { } es ? DisplayFormat.Percent(es.ErrorRate) : "—")</div>
+                    <div class="kpi-sub">@(_snapshot is { } ecs ? $"4xx: {DisplayFormat.Count(ecs.Count4xx)} · 5xx: {DisplayFormat.Count(ecs.Count5xx)}" : "нет данных access-лога")</div>
+                </article>
+                <article class="stat-card critical-tile">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Задержка p95</span>
+                        @if (_snapshot is { } latSnap)
+                        {
+                            <span class="badge @(LatencyBadgeClass(latSnap.P95DurationMs))">@LatencyLabel(latSnap.P95DurationMs)</span>
+                        }
+                    </div>
+                    <div class="kpi-value @LatencyTextClass(_snapshot?.P95DurationMs ?? 0)">@(_snapshot is { } ls ? DisplayFormat.Duration(ls.P95DurationMs) : "—")</div>
+                    <div class="kpi-sub">@(_snapshot is { } las ? $"средняя {DisplayFormat.Duration(las.AvgDurationMs)} · p99 {DisplayFormat.Duration(las.P99DurationMs)}" : "нет данных")</div>
+                </article>
+                <article class="stat-card critical-tile">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Reload конфигурации</span>
+                        <span class="badge @(reloadOk is true ? "ok" : reloadOk is false ? "error" : "warn")">
+                            @(reloadOk is true ? "OK" : reloadOk is false ? "Ошибка" : "нет данных")
+                        </span>
+                    </div>
+                    <div class="kpi-value">@DisplayFormat.MoscowTime(_metrics.ConfigReloadTimeUtc)</div>
+                    <div class="kpi-sub">@(_metrics.ConfigReloadTimeUtc is not null ? DisplayFormat.MoscowTime(_metrics.ConfigReloadTimeUtc, "dd.MM.yyyy") + " МСК" : "последний успешный reload")</div>
+                </article>
+            </div>
+        </section>
+
+        <div class="section-head">
+            <div>
+                <div class="eyebrow">Свежее</div>
+                <h2>Сейчас</h2>
+            </div>
+            <a class="section-link" href="/statistics">Полная статистика →</a>
+        </div>
+
+        <div class="kpi-grid overview-live-grid">
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Запросы за минуту</span>
+                    <span class="trend neutral">live</span>
+                </div>
+                <div class="kpi-value">@(_snapshot is { } m ? DisplayFormat.Count(m.RequestsLastMinute) : "—")</div>
+                <div class="kpi-sub">пик за всё время: @(_snapshot is { } mp ? DisplayFormat.Count(mp.PeakRequestsPerMinute) + "/мин" : "—")</div>
+                <Sparkline Values="_requestsPerMinuteHistory" Color="#4da3ff" />
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Активные запросы</span>
+                    <span class="trend @(activeRequests > 0 ? "up" : "flat")">@(activeRequests > 0 ? "в работе" : "простой")</span>
+                </div>
+                <div class="kpi-value">@DisplayFormat.Count(activeRequests)</div>
+                <div class="kpi-sub">суммарно по всем upstream прямо сейчас</div>
+                <Sparkline Values="_activeRequestsHistory" Color="#2dd4bf" />
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Память Go (alloc)</span>
+                    <span class="trend flat">heap</span>
+                </div>
+                <div class="kpi-value">@(_metrics.GoMemAllocBytes is { } bytes ? DisplayFormat.Bytes(bytes) : "—")</div>
+                <div class="kpi-sub">аллоцированная память процесса Caddy</div>
+                <Sparkline Values="_memoryHistory" Color="#a78bfa" />
+            </article>
+            <article class="stat-card kpi-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Горутин</span>
+                    <span class="trend flat">Go runtime</span>
+                </div>
+                <div class="kpi-value">@(_metrics.GoGoroutines?.ToString("0", CultureInfo.InvariantCulture) ?? "—")</div>
+                <div class="kpi-sub">активные горутины Caddy</div>
+                <Sparkline Values="_goroutineHistory" Color="#d29922" />
+            </article>
+        </div>
+
+        <section class="card overview-feed">
+            <div class="card-head">
+                <div>
+                    <h2>Свежие запросы</h2>
+                    <p class="muted small">Последние события из access-лога · обновляются в реальном времени</p>
+                </div>
+                @if (_snapshot is { Recent.Count: > 0 } freshMeta)
+                {
+                    <span class="badge info">последний: @DisplayFormat.MoscowTime(freshMeta.Recent[0].Timestamp) МСК</span>
+                }
+            </div>
+            @if (_snapshot is { Recent.Count: > 0 } feed)
+            {
+                <div class="table-scroll recent-scroll">
+                    <table class="compact data-table recent-table">
+                        <thead>
+                            <tr>
+                                <th>Время (МСК)</th>
+                                <th>Метод</th>
+                                <th>Хост</th>
+                                <th>URI</th>
+                                <th>Код</th>
+                                <th>Задержка</th>
+                                <th>Байт</th>
+                                <th>IP</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var e in feed.Recent.Take(10))
+                            {
+                                <tr title="@e.UserAgent">
+                                    <td>@DisplayFormat.MoscowTime(e.Timestamp)</td>
+                                    <td><span class="method-badge">@e.Method</span></td>
+                                    <td>@e.Host</td>
+                                    <td class="break"><span class="uri-text" title="@e.Uri">@e.Uri</span></td>
+                                    <td><span class="badge @StatusBadgeClass(e.Status)">@e.Status</span></td>
+                                    <td class="@LatencyTextClass(e.DurationMs)">@DisplayFormat.Duration(e.DurationMs)</td>
+                                    <td class="nowrap">@DisplayFormat.Bytes(e.Size)</td>
+                                    <td>@e.RemoteIp</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <p class="muted">Записей в access-логе пока нет.</p>
+            }
+        </section>
+
+        <div class="section-head">
+            <div>
+                <div class="eyebrow">Важное</div>
+                <h2>Upstream, маршруты и динамика</h2>
+            </div>
+            <a class="section-link" href="/upstreams">Все upstreams →</a>
+        </div>
+
+        <div class="stats-layout">
+            <section class="card span-7">
+                <div class="card-head">
+                    <div>
+                        <h2>Живое состояние upstream</h2>
+                        <p class="muted small">Здоровье, активные запросы и накопленные ошибки по каждому адресу.</p>
+                    </div>
+                    <span class="badge @(UnhealthyCount > 0 ? "error" : _upstreams.Count > 0 && _metricsOk ? "ok" : "warn")">
+                        @(_upstreams.Count > 0 && _metricsOk ? $"{healthyCount} / {_upstreams.Count} healthy" : "нет данных")
+                    </span>
+                </div>
+                @if (!_upstreamsOk && _upstreams.Count == 0)
+                {
+                    <p class="muted">@_upstreamsError</p>
+                }
+                else if (_upstreams.Count == 0)
+                {
+                    <p class="muted">Caddy не вернул ни одного upstream.</p>
+                }
+                else
+                {
+                    <div class="table-scroll">
+                        <table class="data-table upstream-table">
+                            <thead>
+                                <tr>
+                                    <th>Адрес</th>
+                                    <th>Здоровье</th>
+                                    <th>Активные запросы</th>
+                                    <th>Fails</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var up in _upstreams)
+                                {
+                                    var state = UpstreamState(up);
+                                    <tr>
+                                        <td><code>@up.Address</code></td>
+                                        <td><span class="badge @(state == "healthy" ? "ok" : state == "unhealthy" ? "error" : "info")">@state</span></td>
+                                        <td>@DisplayFormat.Count(up.NumRequests)</td>
+                                        <td><span class="@(up.Fails > 0 ? "text-error" : "muted")">@DisplayFormat.Count(up.Fails)</span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+
+            <section class="card span-5">
+                <div class="card-head">
+                    <div>
+                        <h2>Домены и направления</h2>
+                        <p class="muted small">Опубликованные домены и адреса upstream из настроек шлюза.</p>
+                    </div>
+                </div>
+                <h3 class="mini-heading">Домены</h3>
+                @if (Settings.Hosts.Count == 0)
+                {
+                    <p class="muted small">Домены не заданы в окружении UI.</p>
+                }
+                else
+                {
+                    <div class="route-list">
+                        @foreach (var host in Settings.Hosts)
+                        {
+                            <div class="route-row">
+                                <span>@host.Label</span>
+                                <a href="https://@host.Value/" target="_blank" rel="noreferrer">@host.Value</a>
+                            </div>
+                        }
+                    </div>
+                }
+                <h3 class="mini-heading">Upstream-направления</h3>
+                <div class="route-list">
+                    <div class="route-row"><span>API</span><code>@Settings.ApiUpstream</code></div>
+                    <div class="route-row"><span>Frontend</span><code>@Settings.FrontendUpstream</code></div>
+                    <div class="route-row"><span>Хаб</span><code>@Settings.HubUpstream</code></div>
+                    <div class="route-row"><span>Проверка домена</span><code>@Settings.HubAskUrl</code></div>
+                </div>
+            </section>
+
+            @if (_snapshot is { } chartSnap)
+            {
+                <section class="card span-8 chart-card">
+                    <div class="card-head">
+                        <div>
+                            <h2>Динамика запросов</h2>
+                            <p class="muted small">Число запросов по интервалам за всё время хранения access-лога.</p>
+                        </div>
+                        <span class="pct-chip"><b>всего</b> @DisplayFormat.Count(chartSnap.TotalRequests)</span>
+                    </div>
+                    <TrafficChart Buckets="chartSnap.Timeline" Metric="TrafficMetric.Requests" AriaLabel="Динамика запросов" />
+                    <div class="chart-foot">
+                        <span><span class="legend-dot" style="background:#4da3ff"></span> запросы за интервал</span>
+                        <span class="muted">Наведите на график, чтобы увидеть точное значение интервала.</span>
+                    </div>
+                </section>
+
+                <section class="card span-4">
+                    <div class="card-head">
+                        <div>
+                            <h2>Коды ответов</h2>
+                            <p class="muted small">Доля классов статусов в выборке.</p>
+                        </div>
+                        <span class="pct-chip"><b>2xx</b> @DisplayFormat.Percent(chartSnap.SuccessRate)</span>
+                    </div>
+                    @foreach (var slice in StatusBreakdown(chartSnap))
+                    {
+                        <div class="bar-row">
+                            <div class="bar-row-head">
+                                <span><span class="legend-dot" style="background:@slice.Color"></span> @slice.Label</span>
+                                <b>@DisplayFormat.Count(slice.Count) · @DisplayFormat.Percent(slice.Share)</b>
+                            </div>
+                            <div class="bar-track"><div class="bar-fill" style="width:@ShareWidth(slice.Share); background:@slice.Color"></div></div>
+                        </div>
+                    }
+                    @if (chartSnap.StatusCodes.Count > 0)
+                    {
+                        <h3 class="mini-heading">Топ статусов</h3>
+                        @foreach (var status in chartSnap.StatusCodes.Take(5))
+                        {
+                            <div class="status-row" title="@status.Code — @DisplayFormat.Count(status.Count) запросов">
+                                <span class="badge @StatusBadgeClass(status.Code)">@status.Code</span>
+                                <div class="bar-track"><div class="bar-fill" style="width:@BarWidth(status.Count, chartSnap.StatusCodes.Max(x => x.Count))"></div></div>
+                                <span class="status-count">@DisplayFormat.Count(status.Count)</span>
+                            </div>
+                        }
+                    }
+                </section>
+            }
+        </div>
+
+        <div class="section-head">
+            <div>
+                <div class="eyebrow">Вся статистика</div>
+                <h2>Сводка за всё время хранения</h2>
+                @if (_snapshot is { EarliestEntry: { } first, LatestEntry: { } last })
+                {
+                    <p class="muted small">@DisplayFormat.MoscowTime(first, "dd.MM HH:mm:ss") — @DisplayFormat.MoscowTime(last, "dd.MM HH:mm:ss") МСК</p>
+                }
+            </div>
+            <a class="section-link" href="/statistics">Открыть подробную статистику →</a>
+        </div>
+
+        @if (_snapshot is { } s)
         {
-            <p class="muted">Домены не заданы в окружении UI.</p>
+            <div class="stats-grid overview-summary-grid">
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Count(s.TotalRequests)</div>
+                    <div class="stat-label">Запросов в выборке@(s.IsPartial ? " · выборка ограничена" : "")</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Count(s.RequestsLastMinute)</div>
+                    <div class="stat-label">За последнюю минуту · пик @DisplayFormat.Count(s.PeakRequestsPerMinute)/мин</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value @ErrorTone(s)">@DisplayFormat.Percent(s.ErrorRate)</div>
+                    <div class="stat-label">Ошибки 4xx+5xx · @DisplayFormat.Count(s.Errors) шт.</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Percent(s.SuccessRate)</div>
+                    <div class="stat-label">Успешные 2xx · @DisplayFormat.Count(s.Count2xx) шт.</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Duration(s.AvgDurationMs)</div>
+                    <div class="stat-label">Средняя задержка · p95 @DisplayFormat.Duration(s.P95DurationMs) · p99 @DisplayFormat.Duration(s.P99DurationMs)</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Bytes(s.TotalBytes)</div>
+                    <div class="stat-label">Отдано трафика · ≈ @DisplayFormat.Bytes(s.BytesPerRequest) на запрос</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Bytes(s.TotalRequestBytes)</div>
+                    <div class="stat-label">Принято от клиентов · размер запросов</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">@DisplayFormat.Count(s.UniqueIps)</div>
+                    <div class="stat-label">Уникальных IP · @s.UniqueHosts дом. · @s.UniquePaths путей</div>
+                </div>
+            </div>
+
+            <div class="stats-layout">
+                <section class="card span-6 overview-top-list">
+                    <div class="card-head">
+                        <div>
+                            <h2>Топ доменов</h2>
+                            <p class="muted small">Распределение запросов по доменам.</p>
+                        </div>
+                    </div>
+                    @if (s.TopHosts.Count == 0)
+                    {
+                        <p class="muted small">Нет данных.</p>
+                    }
+                    else
+                    {
+                        var hostMax = s.TopHosts.Max(x => x.Count);
+                        foreach (var item in s.TopHosts.Take(6))
+                        {
+                            <div class="bar-row" title="@item.Name — @DisplayFormat.Count(item.Count) запросов (@DisplayFormat.Percent(item.Share))">
+                                <div class="bar-row-head">
+                                    <span>@item.Name</span>
+                                    <b>@DisplayFormat.Count(item.Count) · @DisplayFormat.Percent(item.Share)</b>
+                                </div>
+                                <div class="bar-track"><div class="bar-fill" style="width:@BarWidth(item.Count, hostMax)"></div></div>
+                            </div>
+                        }
+                    }
+                </section>
+                <section class="card span-6 overview-top-list">
+                    <div class="card-head">
+                        <div>
+                            <h2>Топ путей</h2>
+                            <p class="muted small">Самые частые домены и пути.</p>
+                        </div>
+                    </div>
+                    @if (s.TopPaths.Count == 0)
+                    {
+                        <p class="muted small">Нет данных.</p>
+                    }
+                    else
+                    {
+                        var pathMax = s.TopPaths.Max(x => x.Count);
+                        foreach (var item in s.TopPaths.Take(6))
+                        {
+                            <div class="bar-row" title="@item.Name — @DisplayFormat.Count(item.Count) запросов (@DisplayFormat.Percent(item.Share))">
+                                <div class="bar-row-head">
+                                    <span>@item.Name</span>
+                                    <b>@DisplayFormat.Count(item.Count) · @DisplayFormat.Percent(item.Share)</b>
+                                </div>
+                                <div class="bar-track"><div class="bar-fill" style="width:@BarWidth(item.Count, pathMax)"></div></div>
+                            </div>
+                        }
+                    }
+                </section>
+            </div>
         }
         else
         {
-            <table>
-                <thead>
-                    <tr><th>Роль</th><th>Домен</th></tr>
-                </thead>
-                <tbody>
-                    @foreach (var host in Settings.Hosts)
-                    {
-                        <tr>
-                            <td>@host.Label</td>
-                            <td><a href="https://@host.Value/" target="_blank" rel="noreferrer">@host.Value</a></td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+            <section class="card">
+                <p class="muted">Нет данных access-лога для сводки.</p>
+            </section>
         }
-    </section>
-
-    <section class="card">
-        <h2>Upstream</h2>
-        <table>
-            <tbody>
-                <tr><td>API</td><td><code>@Settings.ApiUpstream</code></td></tr>
-                <tr><td>Frontend</td><td><code>@Settings.FrontendUpstream</code></td></tr>
-                <tr><td>Хаб</td><td><code>@Settings.HubUpstream</code></td></tr>
-                <tr><td>Проверка домена</td><td><code>@Settings.HubAskUrl</code></td></tr>
-            </tbody>
-        </table>
-        <p class="muted small">Подробнее — в разделе <a href="/upstreams">Upstreams</a>.</p>
-    </section>
-</div>
-
-@if (_snapshot is { Recent.Count: > 0 } snap)
-{
-    <section class="card">
-        <div class="card-head">
-            <div>
-                <h2>Последние запросы</h2>
-                <p class="muted small">Обновляются в реальном времени</p>
-            </div>
-        </div>
-        <div class="table-scroll">
-            <table class="compact">
-                <thead>
-                    <tr><th>Время</th><th>Метод</th><th>Хост</th><th>URI</th><th>Код</th><th>мс</th></tr>
-                </thead>
-                <tbody>
-                    @foreach (var e in snap.Recent.Take(8))
-                    {
-                        <tr>
-                            <td>@e.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)</td>
-                            <td><code>@e.Method</code></td>
-                            <td>@e.Host</td>
-                            <td class="break">@e.Uri</td>
-                            <td>@e.Status</td>
-                            <td>@e.DurationMs.ToString("0.0", CultureInfo.InvariantCulture)</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-        <p class="muted small"><a href="/statistics">Вся статистика →</a></p>
-    </section>
+    </div>
 }
 
 @code {
@@ -158,10 +505,20 @@ else
     private int _intervalSeconds = 2;
     private bool _adminOk;
     private string _adminError = "";
+    private bool _metricsOk;
+    private string _metricsError = "";
+    private bool _upstreamsOk;
+    private string _upstreamsError = "";
+    private List<UpstreamStatus> _upstreams = [];
+    private string _snapshotError = "";
     private TrafficSnapshot? _snapshot;
     private PrometheusMetrics _metrics = new();
     private DateTime? _lastUpdated;
     private Timer? _timer;
+    private readonly List<double> _requestsPerMinuteHistory = [];
+    private readonly List<double> _activeRequestsHistory = [];
+    private readonly List<double> _memoryHistory = [];
+    private readonly List<double> _goroutineHistory = [];
 
     private static readonly IntervalOption[] Intervals =
     [
@@ -170,6 +527,13 @@ else
         new(5, "5 с"),
         new(10, "10 с"),
     ];
+
+    private int HealthyCount => _upstreams.Count(u =>
+        _metrics.UpstreamHealthy.TryGetValue(u.Address, out var healthy) && healthy);
+    private int UnhealthyCount => _upstreams.Count(u =>
+        _metrics.UpstreamHealthy.TryGetValue(u.Address, out var healthy) && !healthy);
+    private int ActiveRequests => _upstreams.Sum(x => x.NumRequests);
+    private int TotalFails => _upstreams.Sum(x => x.Fails);
 
     protected override async Task OnInitializedAsync()
     {
@@ -197,18 +561,34 @@ else
         {
             var configTask = Gateway.GetConfigAsync();
             var metricsTask = Gateway.GetMetricsAsync();
+            var upstreamsTask = Gateway.GetUpstreamsAsync();
             var snapshotTask = AccessLog.GetSnapshotAsync();
+
             var configResult = await configTask;
             var metricResult = await metricsTask;
-            _snapshot = await snapshotTask;
+            var upstreamResult = await upstreamsTask;
 
             _adminOk = configResult.Ok;
             _adminError = configResult.Error;
-            if (metricResult.Ok)
+            _metricsOk = metricResult.Ok;
+            _metricsError = metricResult.Error;
+            _metrics = metricResult.Ok ? metricResult.Metrics : new PrometheusMetrics();
+            _upstreamsOk = upstreamResult.Ok;
+            _upstreamsError = upstreamResult.Error;
+            _upstreams = upstreamResult.Ok ? upstreamResult.Upstreams : [];
+
+            try
             {
-                _metrics = metricResult.Metrics;
+                _snapshot = await snapshotTask;
+                _snapshotError = "";
             }
-            _lastUpdated = DateTime.Now;
+            catch (Exception ex)
+            {
+                _snapshotError = ex.Message;
+            }
+
+            RecordHistory(_snapshot);
+            _lastUpdated = DateTime.UtcNow;
         }
         finally
         {
@@ -219,6 +599,190 @@ else
             }
         }
     }
+
+    private void RecordHistory(TrafficSnapshot? snapshot)
+    {
+        if (snapshot is not null)
+        {
+            AddPoint(_requestsPerMinuteHistory, snapshot.RequestsLastMinute);
+        }
+        AddPoint(_activeRequestsHistory, ActiveRequests);
+        if (_metrics.GoMemAllocBytes is { } bytes)
+        {
+            AddPoint(_memoryHistory, bytes / (1024.0 * 1024));
+        }
+        if (_metrics.GoGoroutines is { } goroutines)
+        {
+            AddPoint(_goroutineHistory, goroutines);
+        }
+    }
+
+    private static void AddPoint(List<double> history, double value)
+    {
+        history.Add(value);
+        if (history.Count > 60)
+        {
+            history.RemoveAt(0);
+        }
+    }
+
+    private List<OverviewIssue> BuildIssues(TrafficSnapshot? snapshot)
+    {
+        var issues = new List<OverviewIssue>();
+        if (!_adminOk)
+        {
+            issues.Add(new("error", "Admin API Caddy недоступен", _adminError));
+        }
+        if (!string.IsNullOrWhiteSpace(_snapshotError))
+        {
+            issues.Add(new("warn", "Access-лог недоступен", _snapshotError));
+        }
+        if (_adminOk && !_upstreamsOk)
+        {
+            issues.Add(new("warn", "Не удалось получить список upstream", _upstreamsError));
+        }
+        if (_adminOk && _upstreamsOk && _upstreams.Count == 0)
+        {
+            issues.Add(new("warn", "В конфигурации нет upstream", "Обратный прокси не перечисляет ни одного сервера"));
+        }
+        if (_upstreamsOk)
+        {
+            foreach (var upstream in _upstreams.Where(x => UpstreamState(x) == "unhealthy"))
+            {
+                issues.Add(new("error", $"Upstream {upstream.Address} unhealthy", "Caddy исключил сервер из балансировки"));
+            }
+        }
+        if (_adminOk && !_metricsOk)
+        {
+            issues.Add(new("warn", "Метрики Caddy недоступны", _metricsError));
+        }
+        if (_metricsOk && _metrics.ConfigReloadSuccessful is false)
+        {
+            issues.Add(new("error", "Ошибка загрузки конфигурации", "Последний reload Caddy завершился ошибкой"));
+        }
+        if (snapshot is { TotalRequests: > 0 } s)
+        {
+            if (s.ErrorRate >= 5)
+            {
+                issues.Add(new("error", "Высокая доля ошибок",
+                    $"{DisplayFormat.Percent(s.ErrorRate)} запросов завершились с 4xx/5xx ({DisplayFormat.Count(s.Errors)} из {DisplayFormat.Count(s.TotalRequests)})"));
+            }
+            else if (s.ErrorRate >= 1)
+            {
+                issues.Add(new("warn", "Есть ошибки 4xx/5xx",
+                    $"{DisplayFormat.Percent(s.ErrorRate)} запросов ({DisplayFormat.Count(s.Errors)})"));
+            }
+            if (s.Count5xx > 0 && s.ErrorRate < 1)
+            {
+                issues.Add(new("warn", "Ошибки сервера 5xx",
+                    $"{DisplayFormat.Count(s.Count5xx)} ответов 5xx"));
+            }
+            if (s.P95DurationMs >= 3000)
+            {
+                issues.Add(new("error", "Высокая задержка p95",
+                    $"p95 — {DisplayFormat.Duration(s.P95DurationMs)}, средняя — {DisplayFormat.Duration(s.AvgDurationMs)}"));
+            }
+            else if (s.P95DurationMs >= 1000)
+            {
+                issues.Add(new("warn", "Задержка p95 выше секунды",
+                    $"p95 — {DisplayFormat.Duration(s.P95DurationMs)}"));
+            }
+        }
+        return issues;
+    }
+
+    private static string HeroTitle(List<OverviewIssue> issues)
+    {
+        if (issues.Any(x => x.Tone == "error"))
+        {
+            return "Есть критические проблемы";
+        }
+        if (issues.Any(x => x.Tone == "warn"))
+        {
+            return "Шлюз работает с замечаниями";
+        }
+        return "Шлюз работает штатно";
+    }
+
+    private string HeroSummary(TrafficSnapshot? snapshot)
+    {
+        var parts = new List<string>
+        {
+            _adminOk ? "admin API отвечает" : "admin API недоступен"
+        };
+        if (_upstreams.Count > 0 && _metricsOk)
+        {
+            parts.Add($"upstream {HealthyCount}/{_upstreams.Count} healthy");
+        }
+        if (snapshot is { } s)
+        {
+            parts.Add($"{DisplayFormat.Count(s.RequestsLastMinute)} запросов за минуту");
+            if (s.TotalRequests > 0)
+            {
+                parts.Add($"ошибки {DisplayFormat.Percent(s.ErrorRate)}");
+            }
+        }
+        return string.Join(" · ", parts);
+    }
+
+    private string UpstreamState(UpstreamStatus upstream) =>
+        _metrics.UpstreamHealthy.TryGetValue(upstream.Address, out var healthy)
+            ? healthy ? "healthy" : "unhealthy"
+            : "нет данных";
+
+    private static IReadOnlyList<StatusSlice> StatusBreakdown(TrafficSnapshot snapshot)
+    {
+        double Share(int count) => snapshot.TotalRequests > 0
+            ? 100.0 * count / snapshot.TotalRequests
+            : 0;
+
+        var result = new List<StatusSlice>
+        {
+            new("2xx", snapshot.Count2xx, Share(snapshot.Count2xx), "#3fb950"),
+            new("3xx", snapshot.Count3xx, Share(snapshot.Count3xx), "#4da3ff"),
+            new("4xx", snapshot.Count4xx, Share(snapshot.Count4xx), "#d29922"),
+            new("5xx", snapshot.Count5xx, Share(snapshot.Count5xx), "#f85149"),
+        };
+        if (snapshot.CountOther > 0)
+        {
+            result.Add(new("Прочие", snapshot.CountOther, Share(snapshot.CountOther), "#8b98a5"));
+        }
+        return result;
+    }
+
+    private static string? ErrorTone(TrafficSnapshot? snapshot) =>
+        snapshot is { TotalRequests: > 0 } s
+            ? s.ErrorRate >= 5 ? "text-error" : s.ErrorRate >= 1 ? "text-warn" : null
+            : null;
+
+    private static string LatencyLabel(double milliseconds) =>
+        milliseconds >= 3000 ? "очень медленно" : milliseconds >= 1000 ? "медленно" : "норма";
+
+    private static string LatencyBadgeClass(double milliseconds) =>
+        milliseconds >= 3000 ? "error" : milliseconds >= 1000 ? "warn" : "ok";
+
+    private static string? LatencyTextClass(double milliseconds) =>
+        milliseconds >= 3000 ? "text-error" : milliseconds >= 1000 ? "text-warn" : null;
+
+    private static string StatusBadgeClass(int status) => status switch
+    {
+        >= 500 => "error",
+        >= 400 => "warn",
+        >= 300 => "info",
+        >= 200 => "ok",
+        _ => "info",
+    };
+
+    private static string ShareWidth(double share) =>
+        Math.Clamp(share, 0, 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private static string BarWidth(double value, double max) =>
+        max > 0
+            ? Math.Clamp(100.0 * value / max, 0, 100).ToString("0.#", CultureInfo.InvariantCulture) + "%"
+            : "0%";
+
+    private static string Truncate(string value, int max) =>
+        value.Length <= max ? value : value[..max] + "…";
 
     private void SelectInterval(int seconds)
     {
@@ -267,4 +831,6 @@ else
     public void Dispose() => _timer?.Dispose();
 
     private sealed record IntervalOption(int Seconds, string Label);
+    private sealed record OverviewIssue(string Tone, string Title, string Detail);
+    private sealed record StatusSlice(string Label, int Count, double Share, string Color);
 }

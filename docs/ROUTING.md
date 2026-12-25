@@ -17,6 +17,7 @@
 | `APP_HOST` | `/api/rag/runs` | reverse proxy, потоковая передача (`flush_interval -1`) | `API_UPSTREAM` | 64 KB | 180s |
 | `APP_HOST` | `/api/*`, `/health`, `/auth/start` | reverse proxy | `API_UPSTREAM` | 16 KB | 60s |
 | `APP_HOST` | всё остальное | reverse proxy | `FRONTEND_UPSTREAM` | 1 MB | 60s |
+| `UI_HOST` | любой запрос (кроме отсечённых `shield`) | reverse proxy, `edge`, вход по паролю UI | `ui:8080` | 1 MB | по умолчанию |
 | `HUB_HOST` | любой запрос | reverse proxy + `zstd`/`gzip` | `HUB_UPSTREAM` | по умолчанию | по умолчанию |
 | `*.<HUB_HOST>` | `Host: www.<HUB_HOST>` | `301` → `https://HUB_HOST{uri}` | — | — | — |
 | `*.<HUB_HOST>` | любой другой поддомен | reverse proxy + `zstd`/`gzip`, on-demand TLS | `HUB_UPSTREAM` | по умолчанию | по умолчанию |
@@ -58,6 +59,15 @@
 - Выставляется `X-Forwarded-Proto: https`.
 - `Host` остаётся исходным (`APP_HOST`).
 
+### Веб-панель (`UI_HOST`)
+
+- `Host` сохраняется (`UI_HOST`).
+- Удаляются входящие `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`,
+  `X-Forwarded-Proto`; выставляется `X-Forwarded-Proto: https`.
+- Применяется сниппет `edge_ui` (CSP с `base-uri 'self'` для Blazor, HSTS и
+  защитные заголовки), а также `shield` и `rate_limits`; `POST /login` входит
+  в отдельный лимит входа.
+
 ### Хаб (`HUB_HOST`, `*.<HUB_HOST>`)
 
 - `Host` сохраняется (по нему хаб маршрутизирует поддомены).
@@ -66,7 +76,9 @@
 
 ## Защитные заголовки
 
-Сниппет `edge` применяется к `APP_HOST` (API и фронтенд):
+Сниппет `edge` применяется к `APP_HOST` (API и фронтенд), а `edge_ui` — к
+`UI_HOST` (веб-панель; то же самое, но `base-uri 'self'` вместо `'none'`,
+потому что Blazor использует `<base href="/">`):
 
 | Заголовок | Значение |
 |---|---|

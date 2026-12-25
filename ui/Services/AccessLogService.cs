@@ -61,11 +61,30 @@ public sealed class AccessLogService
         _settings = settings;
     }
 
+    public async Task<IReadOnlyList<RequestLogEntry>> GetEntriesAsync(
+        DateTime fromInclusive,
+        DateTime toExclusive,
+        CancellationToken ct = default)
+    {
+        if (toExclusive <= fromInclusive)
+        {
+            return [];
+        }
+
+        var (allEntries, _, _) = await ReadEntriesAsync(fromInclusive, ct);
+        return allEntries
+            .Where(e => e.Timestamp >= fromInclusive && e.Timestamp < toExclusive)
+            .ToList();
+    }
+
     public async Task<TrafficSnapshot> GetSnapshotAsync(TimeSpan? window = null, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
         var cutoff = window.HasValue ? now - window.Value : (DateTime?)null;
-        var (allEntries, partial, archiveFiles) = await ReadEntriesAsync(cutoff, ct);
+        // Тренды сравнивают текущее окно с предыдущим той же длины, поэтому
+        // архивы читаем на два окна назад, а выборку KPI ограничиваем cutoff.
+        var archiveCutoff = window.HasValue ? now - window.Value * 2 : (DateTime?)null;
+        var (allEntries, partial, archiveFiles) = await ReadEntriesAsync(archiveCutoff, ct);
         var entries = (cutoff.HasValue
                 ? allEntries.Where(e => e.Timestamp >= cutoff.Value)
                 : allEntries)
@@ -138,7 +157,7 @@ public sealed class AccessLogService
             entries.Count,
             60);
 
-        var timeline = BuildTimeline(entries, allEntries, now, window);
+        var (timeline, timelineStep) = BuildTimeline(entries, allEntries, now, window);
         var latencyHistogram = BuildLatencyHistogram(durations);
         var trends = ComputeTrends(allEntries, window, now, entries.Count, count2xx, count3xx, count4xx, count5xx, avgDuration, totalBytes);
 
@@ -179,6 +198,7 @@ public sealed class AccessLogService
             Protocols = protocols,
             StatusCodes = statusCodes,
             Timeline = timeline,
+            TimelineStep = timelineStep,
             LatencyHistogram = latencyHistogram,
             RequestsChangePercent = trends.RequestsChangePercent,
             ErrorRateChangePp = trends.ErrorRateChangePp,
@@ -271,7 +291,7 @@ public sealed class AccessLogService
             Math.Sqrt(variance));
     }
 
-    private static IReadOnlyList<TimeBucket> BuildTimeline(
+    private static (IReadOnlyList<TimeBucket> Buckets, TimeSpan Step) BuildTimeline(
         List<RequestLogEntry> entries,
         List<RequestLogEntry> allEntries,
         DateTime now,
@@ -303,7 +323,7 @@ public sealed class AccessLogService
         for (var i = 0; i < slotCount; i++)
         {
             var slot = start.AddTicks(step.Ticks * i);
-            var label = slot.ToLocalTime().ToString(format, CultureInfo.InvariantCulture);
+            var label = DisplayFormat.MoscowTime(slot, format);
             if (!buckets.TryGetValue(slot, out var list) || list.Count == 0)
             {
                 result.Add(new TimeBucket(slot, label, 0, 0, 0, 0, 0, 0, 0, 0, 0));
@@ -324,7 +344,7 @@ public sealed class AccessLogService
                 list.Select(e => e.RemoteIp).Where(ip => !string.IsNullOrWhiteSpace(ip)).Distinct(StringComparer.OrdinalIgnoreCase).Count()));
         }
 
-        return result;
+        return (result, step);
     }
 
     private static (TimeSpan Step, DateTime Start, DateTime End) ResolveTimelineRange(
@@ -1016,6 +1036,7 @@ public sealed record TrafficSnapshot
     public IReadOnlyList<CountItem> Protocols { get; init; } = [];
     public IReadOnlyList<StatusItem> StatusCodes { get; init; } = [];
     public IReadOnlyList<TimeBucket> Timeline { get; init; } = [];
+    public TimeSpan TimelineStep { get; init; }
     public IReadOnlyList<HistogramBucket> LatencyHistogram { get; init; } = [];
     public double? RequestsChangePercent { get; init; }
     public double? ErrorRateChangePp { get; init; }

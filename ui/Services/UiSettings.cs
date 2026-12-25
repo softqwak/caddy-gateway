@@ -15,6 +15,7 @@ public sealed class UiSettings
     public string AppHost => Get("APP_HOST", "");
     public string HubHost => Get("HUB_HOST", "");
     public string RedirectHost => Get("REDIRECT_HOST", "");
+    public string UiHost => Get("UI_HOST", "");
 
     public string ApiUpstream => Get("API_UPSTREAM", "");
     public string FrontendUpstream => Get("FRONTEND_UPSTREAM", "");
@@ -28,6 +29,7 @@ public sealed class UiSettings
             new("Приложение", AppHost),
             new("Хаб и поддомены", HubHost),
             new("Домен-редирект", RedirectHost),
+            new("Панель шлюза", UiHost),
         }.Where(x => !string.IsNullOrWhiteSpace(x.Value)).ToList();
 
     public IReadOnlyList<string> HostList => Hosts.Select(x => x.Value).ToList();

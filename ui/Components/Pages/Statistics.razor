@@ -44,7 +44,7 @@
         </label>
     </div>
     <div class="control-meta">
-        <span class="muted small">Обновлено: @(_lastUpdated?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—")</span>
+        <span class="muted small">Обновлено: @DisplayFormat.MoscowTime(_lastUpdated) МСК</span>
         @if (_error is not null)
         {
             <span class="badge error">@_error</span>
@@ -77,16 +77,17 @@ else
         }
         @if (s.EarliestEntry is { } first && s.LatestEntry is { } last)
         {
-            <span class="muted">@first.ToLocalTime().ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture) — @last.ToLocalTime().ToString("dd.MM HH:mm:ss", CultureInfo.InvariantCulture)</span>
+            <span class="muted">@DisplayFormat.MoscowTime(first, "dd.MM HH:mm:ss") — @DisplayFormat.MoscowTime(last, "dd.MM HH:mm:ss") МСК</span>
         }
         <span class="muted">записей в потоке: @s.Recent.Count</span>
     </div>
+    <p class="muted small">Тренды — изменение к предыдущему периоду той же длины; при малой базе процент может быть очень большим. Остальные проценты — доля от запросов в выборке.</p>
 
     <div class="kpi-grid">
         <article class="stat-card kpi-card">
             <div class="kpi-top">
                 <span class="kpi-label">Запросы</span>
-                <span class="@TrendCss(s.RequestsChangePercent, higherIsBetter: true)">@TrendArrow(s.RequestsChangePercent) @TrendText(s.RequestsChangePercent)</span>
+                <span title="Изменение к предыдущему периоду той же длины; при малой базе процент может быть большим" class="@TrendCss(s.RequestsChangePercent, higherIsBetter: true)">@TrendArrow(s.RequestsChangePercent) @TrendText(s.RequestsChangePercent)</span>
             </div>
             <div class="kpi-value">@DisplayFormat.Count(s.TotalRequests)</div>
             <div class="kpi-sub">за минуту: <strong>@DisplayFormat.Count(s.RequestsLastMinute)</strong> · пик @DisplayFormat.Count(s.PeakRequestsPerMinute)/мин</div>
@@ -95,7 +96,7 @@ else
         <article class="stat-card kpi-card">
             <div class="kpi-top">
                 <span class="kpi-label">Ошибки 4xx + 5xx</span>
-                <span class="@TrendCss(s.ErrorRateChangePp, higherIsBetter: false)">@TrendArrow(s.ErrorRateChangePp) @TrendText(s.ErrorRateChangePp, absolutePp: true)</span>
+                <span title="Изменение доли ошибок в процентных пунктах к предыдущему периоду той же длины" class="@TrendCss(s.ErrorRateChangePp, higherIsBetter: false)">@TrendArrow(s.ErrorRateChangePp) @TrendText(s.ErrorRateChangePp, absolutePp: true)</span>
             </div>
             <div class="kpi-value @(s.ErrorRate >= 5 ? "text-error" : s.ErrorRate > 0 ? "text-warn" : null)">@DisplayFormat.Percent(s.ErrorRate)</div>
             <div class="kpi-sub">4xx: @DisplayFormat.Count(s.Count4xx) · 5xx: @DisplayFormat.Count(s.Count5xx)</div>
@@ -104,7 +105,7 @@ else
         <article class="stat-card kpi-card">
             <div class="kpi-top">
                 <span class="kpi-label">Задержка p95</span>
-                <span class="@TrendCss(s.AvgDurationChangePercent, higherIsBetter: false)">@TrendArrow(s.AvgDurationChangePercent) @TrendText(s.AvgDurationChangePercent)</span>
+                <span title="Изменение к предыдущему периоду той же длины; при малой базе процент может быть большим" class="@TrendCss(s.AvgDurationChangePercent, higherIsBetter: false)">@TrendArrow(s.AvgDurationChangePercent) @TrendText(s.AvgDurationChangePercent)</span>
             </div>
             <div class="kpi-value">@DisplayFormat.Duration(s.P95DurationMs)</div>
             <div class="kpi-sub">p50 @DisplayFormat.Duration(s.P50DurationMs) · средняя @DisplayFormat.Duration(s.AvgDurationMs)</div>
@@ -113,7 +114,7 @@ else
         <article class="stat-card kpi-card">
             <div class="kpi-top">
                 <span class="kpi-label">Отдано трафика</span>
-                <span class="@TrendCss(s.BytesChangePercent, higherIsBetter: true, neutral: true)">@TrendArrow(s.BytesChangePercent) @TrendText(s.BytesChangePercent)</span>
+                <span title="Изменение к предыдущему периоду той же длины; при малой базе процент может быть большим" class="@TrendCss(s.BytesChangePercent, higherIsBetter: true, neutral: true)">@TrendArrow(s.BytesChangePercent) @TrendText(s.BytesChangePercent)</span>
             </div>
             <div class="kpi-value">@DisplayFormat.Bytes(s.TotalBytes)</div>
             <div class="kpi-sub">≈ @DisplayFormat.Bytes(s.BytesPerRequest) на запрос</div>
@@ -144,10 +145,11 @@ else
                     }
                 </div>
             </div>
-            <TrafficChart Buckets="s.Timeline" Metric="_metric" AriaLabel="Динамика трафика" />
+            <TrafficChart Buckets="s.Timeline" Metric="_metric" AriaLabel="Динамика трафика"
+                          SelectedBucketStart="_selectedBucketStart" OnBucketClick="SelectBucketAsync" />
             <div class="chart-foot">
                 <span><span class="legend-dot" style="background:@SeriesColor(_metric)"></span> @MetricAxisLabel(_metric)</span>
-                <span class="muted">Наведите на график, чтобы увидеть точное значение интервала.</span>
+                <span class="muted">Наведите на график, чтобы увидеть точное значение интервала; нажмите на точку, чтобы отфильтровать поток запросов.</span>
             </div>
         </section>
 
@@ -218,6 +220,98 @@ else
             }
         </section>
     </div>
+
+    <section class="card stream-card">
+        <div class="card-head">
+            <div>
+                <h2>Поток запросов</h2>
+                <p class="muted small">@StreamDescription</p>
+            </div>
+            @if (_selectedBucketStart is not null)
+            {
+                <div class="stream-selection">
+                    <span class="badge info">с графика</span>
+                    <span class="muted small">@(_selectedLoading ? "загрузка записей…" : $"{_selectedEntries.Count} записей в интервале")</span>
+                    <button class="pill" @onclick="ClearBucketSelection">Сбросить выбор</button>
+                </div>
+            }
+        </div>
+        <div class="recent-controls">
+            <div class="control-group">
+                <span class="control-label">Фильтр</span>
+                <div class="segmented compact">
+                    @foreach (var filter in RecentFilters)
+                    {
+                        <button class="@(_recentFilter == filter.Filter ? "active" : null)" title="@filter.Description" @onclick="() => SelectRecentFilter(filter.Filter)">@filter.Label</button>
+                    }
+                </div>
+            </div>
+            <div class="control-group">
+                <span class="control-label">Сортировка</span>
+                <div class="segmented compact">
+                    @foreach (var sort in RecentSorts)
+                    {
+                        <button class="@(_recentSort == sort.Sort ? "active" : null)" @onclick="() => SelectRecentSort(sort.Sort)">@sort.Label</button>
+                    }
+                </div>
+            </div>
+        </div>
+        @{
+            var recent = RecentEntries;
+            var maxRecentMs = recent.Count > 0 ? recent.Max(x => x.DurationMs) : 1;
+        }
+        @if (recent.Count == 0)
+        {
+            <p class="muted">@(_selectedLoading ? "Загрузка записей интервала…" : _selectedBucketStart is not null ? "В выбранном интервале нет записей по фильтру." : "Записей по выбранному фильтру нет.")</p>
+        }
+        else
+        {
+            <div class="table-scroll recent-scroll">
+                <table class="compact data-table recent-table">
+                    <thead>
+                        <tr>
+                            <th>Время (МСК)</th>
+                            <th>Метод</th>
+                            <th>Хост</th>
+                            <th>URI</th>
+                            <th>Код</th>
+                            <th>Задержка</th>
+                            <th>Байт</th>
+                            <th>IP</th>
+                            <th>Прото</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var e in recent)
+                        {
+                            <tr title="@e.UserAgent">
+                                <td>@DisplayFormat.MoscowTime(e.Timestamp)</td>
+                                <td><span class="method-badge">@e.Method</span></td>
+                                <td>@e.Host</td>
+                                <td class="break"><span class="uri-text" title="@e.Uri">@e.Uri</span></td>
+                                <td><span class="badge @StatusClass(e.Status)">@e.Status</span></td>
+                                <td>
+                                    <div class="cell-meter">
+                                        <span>@DisplayFormat.Duration(e.DurationMs)</span>
+                                        <i style="width:@BarWidth(e.DurationMs, maxRecentMs)"></i>
+                                    </div>
+                                </td>
+                                <td class="nowrap">@DisplayFormat.Bytes(e.Size)</td>
+                                <td>@e.RemoteIp</td>
+                                <td><span class="muted">@(string.IsNullOrEmpty(e.Protocol) ? "—" : e.Protocol)</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_selectedBucketStart is not null && _selectedEntries.Count > recent.Count)
+            {
+                <div class="card-foot">
+                    <span class="muted small">Показано @recent.Count из @_selectedEntries.Count записей интервала.</span>
+                </div>
+            }
+        }
+    </section>
 
     <div class="stats-layout">
         <section class="card span-7">
@@ -393,84 +487,6 @@ else
             </div>
         }
     </section>
-
-    <section class="card">
-        <div class="card-head">
-            <div>
-                <h2>Поток запросов</h2>
-                <p class="muted small">Последние 100 записей из access-лога · обновляются в реальном времени</p>
-            </div>
-        </div>
-        <div class="recent-controls">
-            <div class="control-group">
-                <span class="control-label">Фильтр</span>
-                <div class="segmented compact">
-                    @foreach (var filter in RecentFilters)
-                    {
-                        <button class="@(_recentFilter == filter.Filter ? "active" : null)" title="@filter.Description" @onclick="() => SelectRecentFilter(filter.Filter)">@filter.Label</button>
-                    }
-                </div>
-            </div>
-            <div class="control-group">
-                <span class="control-label">Сортировка</span>
-                <div class="segmented compact">
-                    @foreach (var sort in RecentSorts)
-                    {
-                        <button class="@(_recentSort == sort.Sort ? "active" : null)" @onclick="() => SelectRecentSort(sort.Sort)">@sort.Label</button>
-                    }
-                </div>
-            </div>
-        </div>
-        @{
-            var recent = RecentEntries;
-            var maxRecentMs = recent.Count > 0 ? recent.Max(x => x.DurationMs) : 1;
-        }
-        @if (recent.Count == 0)
-        {
-            <p class="muted">Записей по выбранному фильтру нет.</p>
-        }
-        else
-        {
-            <div class="table-scroll recent-scroll">
-                <table class="compact data-table recent-table">
-                    <thead>
-                        <tr>
-                            <th>Время</th>
-                            <th>Метод</th>
-                            <th>Хост</th>
-                            <th>URI</th>
-                            <th>Код</th>
-                            <th>Задержка</th>
-                            <th>Байт</th>
-                            <th>IP</th>
-                            <th>Прото</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var e in recent)
-                        {
-                            <tr title="@e.UserAgent">
-                                <td>@e.Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)</td>
-                                <td><span class="method-badge">@e.Method</span></td>
-                                <td>@e.Host</td>
-                                <td class="break"><span class="uri-text" title="@e.Uri">@e.Uri</span></td>
-                                <td><span class="badge @StatusClass(e.Status)">@e.Status</span></td>
-                                <td>
-                                    <div class="cell-meter">
-                                        <span>@DisplayFormat.Duration(e.DurationMs)</span>
-                                        <i style="width:@BarWidth(e.DurationMs, maxRecentMs)"></i>
-                                    </div>
-                                </td>
-                                <td class="nowrap">@DisplayFormat.Bytes(e.Size)</td>
-                                <td>@e.RemoteIp</td>
-                                <td><span class="muted">@(string.IsNullOrEmpty(e.Protocol) ? "—" : e.Protocol)</span></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    </section>
 }
 
 @code {
@@ -489,6 +505,10 @@ else
     private bool _showAllBreakdown;
     private RecentFilter _recentFilter = RecentFilter.All;
     private RecentSort _recentSort = RecentSort.Newest;
+    private DateTime? _selectedBucketStart;
+    private TimeSpan _selectedBucketStep = TimeSpan.FromSeconds(30);
+    private IReadOnlyList<RequestLogEntry> _selectedEntries = [];
+    private bool _selectedLoading;
 
     private static readonly PeriodOption[] Periods =
     [
@@ -593,7 +613,9 @@ else
                 return [];
             }
 
-            IEnumerable<RequestLogEntry> items = _snapshot.Recent;
+            IEnumerable<RequestLogEntry> items = _selectedBucketStart.HasValue
+                ? _selectedEntries
+                : _snapshot.Recent;
             items = _recentFilter switch
             {
                 RecentFilter.Errors => items.Where(e => e.Status >= 400),
@@ -611,9 +633,13 @@ else
                     .ThenByDescending(e => e.Timestamp),
                 _ => items.OrderByDescending(e => e.Timestamp),
             };
-            return items.Take(50).ToList();
+            return items.Take(_selectedBucketStart.HasValue ? 200 : 50).ToList();
         }
     }
+
+    private string StreamDescription => _selectedBucketStart is { } start
+        ? $"Записи за выбранный на графике интервал · {DisplayFormat.MoscowTime(start, "dd.MM HH:mm:ss")} — {DisplayFormat.MoscowTime(start.Add(_selectedBucketStep), "HH:mm:ss")} МСК"
+        : "Последние 100 записей из access-лога · обновляются в реальном времени";
 
     protected override async Task OnInitializedAsync()
     {
@@ -636,7 +662,11 @@ else
         {
             _snapshot = await AccessLog.GetSnapshotAsync(SelectedPeriod.Window);
             _error = null;
-            _lastUpdated = DateTime.Now;
+            _lastUpdated = DateTime.UtcNow;
+            if (_selectedBucketStart is not null)
+            {
+                await LoadSelectedEntriesAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -652,7 +682,84 @@ else
     {
         _periodKey = period.Key;
         _showAllBreakdown = false;
+        ClearBucketSelection();
         await LoadAsync();
+    }
+
+    private async Task SelectBucketAsync(TimeBucket bucket)
+    {
+        if (_selectedBucketStart == bucket.Start)
+        {
+            ClearBucketSelection();
+            return;
+        }
+
+        _selectedBucketStart = bucket.Start;
+        var step = _snapshot?.TimelineStep ?? TimeSpan.Zero;
+        _selectedBucketStep = step > TimeSpan.Zero ? step : TimeSpan.FromMinutes(1);
+        ApplyMetricToStream();
+        await LoadSelectedEntriesAsync();
+    }
+
+    private void ClearBucketSelection()
+    {
+        _selectedBucketStart = null;
+        _selectedEntries = [];
+        _selectedLoading = false;
+    }
+
+    private async Task LoadSelectedEntriesAsync()
+    {
+        if (_selectedBucketStart is not { } start)
+        {
+            _selectedEntries = [];
+            return;
+        }
+
+        _selectedLoading = true;
+        try
+        {
+            var entries = await AccessLog.GetEntriesAsync(start, start.Add(_selectedBucketStep));
+            if (_selectedBucketStart == start)
+            {
+                _selectedEntries = entries;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            if (_selectedBucketStart == start)
+            {
+                _selectedEntries = [];
+            }
+        }
+        finally
+        {
+            _selectedLoading = false;
+        }
+    }
+
+    private void ApplyMetricToStream()
+    {
+        switch (_metric)
+        {
+            case TrafficMetric.Errors:
+                _recentFilter = RecentFilter.Errors;
+                _recentSort = RecentSort.ErrorFirst;
+                break;
+            case TrafficMetric.Latency:
+                _recentFilter = RecentFilter.All;
+                _recentSort = RecentSort.Slowest;
+                break;
+            case TrafficMetric.Bytes:
+                _recentFilter = RecentFilter.All;
+                _recentSort = RecentSort.Largest;
+                break;
+            default:
+                _recentFilter = RecentFilter.All;
+                _recentSort = RecentSort.Newest;
+                break;
+        }
     }
 
     private void SelectInterval(int seconds)
@@ -664,7 +771,14 @@ else
         }
     }
 
-    private void SelectMetric(TrafficMetric metric) => _metric = metric;
+    private void SelectMetric(TrafficMetric metric)
+    {
+        _metric = metric;
+        if (_selectedBucketStart is not null)
+        {
+            ApplyMetricToStream();
+        }
+    }
 
     private void SelectBreakdownKind(BreakdownKind kind)
     {

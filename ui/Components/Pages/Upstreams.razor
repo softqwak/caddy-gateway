@@ -34,7 +34,7 @@
         </label>
     </div>
     <div class="control-meta">
-        <span class="muted small">Обновлено: @(_lastUpdated?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—")</span>
+        <span class="muted small">Обновлено: @DisplayFormat.MoscowTime(_lastUpdated) МСК</span>
         @if (!string.IsNullOrEmpty(_error))
         {
             <span class="badge error">@_error</span>
@@ -111,8 +111,8 @@ else
                         @(_metrics.ConfigReloadSuccessful is true ? "OK" : _metrics.ConfigReloadSuccessful is false ? "Ошибка" : "нет данных")
                     </span>
                 </div>
-                <div class="kpi-value">@(_metrics.ConfigReloadTimeUtc is { } reload ? reload.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "—")</div>
-                <div class="kpi-sub">@(_metrics.ConfigReloadTimeUtc is { } reloadDate ? reloadDate.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) : "последний успешный reload")</div>
+                <div class="kpi-value">@DisplayFormat.MoscowTime(_metrics.ConfigReloadTimeUtc)</div>
+                <div class="kpi-sub">@(_metrics.ConfigReloadTimeUtc is not null ? DisplayFormat.MoscowTime(_metrics.ConfigReloadTimeUtc, "dd.MM.yyyy") + " МСК" : "последний успешный reload")</div>
             </article>
         </div>
 
@@ -243,7 +243,7 @@ else
                 _error = metricsResult.Error;
             }
 
-            _lastUpdated = DateTime.Now;
+            _lastUpdated = DateTime.UtcNow;
         }
         finally
         {

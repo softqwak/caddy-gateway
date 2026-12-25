@@ -75,7 +75,7 @@
         }
         zone login {
             match {
-                path /auth/start /api/geocontext/viewer/session /api/v1/session/login /api/auth/login
+                path /auth/start /api/geocontext/viewer/session /api/v1/session/login /api/auth/login /login
             }
             key {remote_host}
             events {$RATE_LIMIT_LOGIN_EVENTS:20}
@@ -142,6 +142,21 @@
     }
 }
 
+# Защитные заголовки для панели: Blazor использует <base href="/">, поэтому
+# base-uri разрешён для собственного origin (в отличие от строгого edge).
+(edge_ui) {
+    header {
+        -Server
+        -X-Powered-By
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; media-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+    }
+}
+
 (api_cabinet_upstream) {
     header_up Host {$APP_HOST}
     header_up -Forwarded
@@ -154,7 +169,14 @@
     header_up -Forwarded
     header_up -X-Forwarded-For
     header_up -X-Forwarded-Host
-    header_up -X-Forwarded-Proto
+    header_up X-Forwarded-Proto https
+}
+
+(ui_upstream) {
+    header_up Host {host}
+    header_up -Forwarded
+    header_up -X-Forwarded-For
+    header_up -X-Forwarded-Host
     header_up X-Forwarded-Proto https
 }
 
@@ -274,6 +296,33 @@ https://{$APP_HOST} {
     }
     import edge
     import cabinet
+    import access_log
+}
+
+# ---------- веб-панель шлюза ----------
+# Панель защищена формой входа UI_USERNAME/UI_PASSWORD; снаружи доступна
+# только по HTTPS и с общими ограничениями частоты, включая /login.
+https://{$UI_HOST} {
+    tls force_automate {
+        # UI_HOST может быть поддоменом *.HUB_HOST или *.REDIRECT_HOST;
+        # force_automate не даёт wildcard-политике on-demand пропустить его сертификат.
+        issuer acme {
+            email {$ACME_EMAIL}
+            disable_http_challenge
+        }
+    }
+    import edge_ui
+    route {
+        import shield
+        import rate_limits
+        request_body {
+            max_size 1MB
+        }
+        reverse_proxy ui:8080 {
+            import ui_upstream
+            flush_interval -1
+        }
+    }
     import access_log
 }
 

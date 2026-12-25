@@ -1,7 +1,8 @@
 # Публичный HTTPS-шлюз на Caddy и опциональный веб-интерфейс (Blazor Server).
 # Все адреса, домены, e-mail и upstream-сервисы задаются через .env (не в Git).
 # Шлюз подключается к внешней сети EDGE_NETWORK, где должны быть доступны
-# upstream-сервисы. UI поднимается профилем ui и слушает только UI_BIND_IP.
+# upstream-сервисы. UI поднимается профилем ui, слушает UI_BIND_IP и может быть
+# опубликован по HTTPS на UI_HOST с входом по паролю.
 name: caddy-gateway
 x-logs: &logs
   driver: json-file
@@ -23,6 +24,7 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
       HUB_HOST: ${HUB_HOST:?set HUB_HOST in .env}
       REDIRECT_HOST: ${REDIRECT_HOST:?set REDIRECT_HOST in .env}
+      UI_HOST: ${UI_HOST:?set UI_HOST in .env}
       API_UPSTREAM: ${API_UPSTREAM:?set API_UPSTREAM in .env}
       FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:?set FRONTEND_UPSTREAM in .env}
       DOCS_UPSTREAM: ${DOCS_UPSTREAM:-geocontext-prod-docs:8080}
@@ -67,6 +69,7 @@ services:
       APP_HOST: ${APP_HOST:-}
       HUB_HOST: ${HUB_HOST:-}
       REDIRECT_HOST: ${REDIRECT_HOST:-}
+      UI_HOST: ${UI_HOST:-}
       API_UPSTREAM: ${API_UPSTREAM:-}
       FRONTEND_UPSTREAM: ${FRONTEND_UPSTREAM:-}
       HUB_UPSTREAM: ${HUB_UPSTREAM:-}
