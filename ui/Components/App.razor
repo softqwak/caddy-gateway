@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>caddy-gateway</title>
     <base href="/" />
-    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="@CssHref" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 <body>
@@ -13,3 +13,26 @@
     <script src="_framework/blazor.web.js"></script>
 </body>
 </html>
+
+@code {
+    private static string? _cssHref;
+
+    [Inject]
+    private Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env { get; set; } = default!;
+
+    private string CssHref => _cssHref ??= BuildCssHref();
+
+    private string BuildCssHref()
+    {
+        var file = Env.WebRootFileProvider.GetFileInfo("app.css");
+        if (!file.Exists)
+        {
+            return "app.css";
+        }
+
+        using var stream = file.CreateReadStream();
+        var hash = System.Security.Cryptography.SHA256.HashData(stream);
+        var version = Convert.ToHexString(hash.AsSpan(0, 6)).ToLowerInvariant();
+        return $"app.css?v={version}";
+    }
+}
