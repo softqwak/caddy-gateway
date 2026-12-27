@@ -218,6 +218,19 @@
                 }
             }
         }
+        @pdf_materials path /api/v2/materials/pdf
+        handle @pdf_materials {
+            request_body {
+                max_size 26MB
+            }
+            reverse_proxy {$API_UPSTREAM} {
+                import api_cabinet_upstream
+                transport http {
+                    read_timeout 60s
+                    response_header_timeout 60s
+                }
+            }
+        }
         @rag_document_runs path /api/rag/document-runs
         handle @rag_document_runs {
             request_body {
